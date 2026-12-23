@@ -244,8 +244,13 @@ enum Cmd {
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Remove stored versions that nothing links to.
-    Cleanup,
+    /// Remove stored versions that nothing on this machine links to. Registry
+    /// checkouts and project files are not touched.
+    Cleanup {
+        /// List what would be removed without removing it.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Installed items, local edits, items ctmgr does not track, and the project's
     /// instruction file and space. Exits 1 when something needs attention.
     Status {
@@ -353,7 +358,8 @@ enum Cmd {
         /// The registry (default: the default registry).
         registry: Option<String>,
     },
-    /// Make AGENTS.md the instruction file, with CLAUDE.md as a link to it.
+    /// Make AGENTS.md the instruction file, with CLAUDE.md as a link to it, and
+    /// render edited personas' subagent files again.
     Fix,
     /// Create, adopt and upgrade context spaces.
     Space {
@@ -415,11 +421,15 @@ enum SpaceCmd {
         #[arg(long = "var", value_name = "NAME=VALUE")]
         vars: Vec<String>,
     },
-    /// Record that the current repository follows a template.
+    /// Record that the current repository follows a template. Changes no files
+    /// except making AGENTS.md the instruction file (CLAUDE.md links to it).
     Adopt {
         template: String,
         #[arg(long = "var", value_name = "NAME=VALUE")]
         vars: Vec<String>,
+        /// Also write the template's files the repository lacks (never overwrites).
+        #[arg(long)]
+        add_missing: bool,
     },
     /// Show the space's template, version and pending upgrade.
     Status,
@@ -686,7 +696,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             scope,
         } => cmd_pin(&ctx, &item, version, scope, true),
         Cmd::Unpin { item, scope } => cmd_pin(&ctx, &item, None, scope, false),
-        Cmd::Cleanup => cmd_cleanup(&ctx),
+        Cmd::Cleanup { dry_run } => cmd_cleanup(&ctx, dry_run),
         Cmd::Status { scope } => cmd_status(&ctx, scope),
         Cmd::Upload {
             source,
@@ -1919,18 +1929,19 @@ fn cmd_pin(
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_cleanup(ctx: &Ctx) -> Result<ExitCode> {
-    let removed = install::cleanup()?;
+fn cmd_cleanup(ctx: &Ctx, dry_run: bool) -> Result<ExitCode> {
+    let removed = install::cleanup(dry_run)?;
     if ctx.json {
         ctx.print(&removed)?;
     } else if removed.is_empty() {
         ui::ok("nothing to clean up");
     } else {
+        let verb = if dry_run { "would remove" } else { "removed" };
         for r in &removed {
-            println!("  removed {r}");
+            println!("  {verb} {r}");
         }
         ui::ok(&format!(
-            "removed {}",
+            "{verb} {}",
             plural(removed.len(), "unused version", "unused versions")
         ));
     }
@@ -1975,6 +1986,12 @@ fn cmd_status(ctx: &Ctx, s: ScopeArgs) -> Result<ExitCode> {
             format!("{}:{}", i.registry, i.name),
             i.version
         );
+        for f in &i.stale_subagents {
+            println!(
+                "           {}",
+                ui::yellow(&format!("{f} is older than the persona"))
+            );
+        }
     }
     for f in &st.foreign {
         println!(
@@ -1988,6 +2005,9 @@ fn cmd_status(ctx: &Ctx, s: ScopeArgs) -> Result<ExitCode> {
     }
     if st.items.iter().any(|i| i.state.starts_with("edited")) {
         ui::info("edited: `ctmgr upload <name>` shares it, `fork` publishes it separately, `merge` takes a newer version, `detach` keeps it locally");
+    }
+    if st.items.iter().any(|i| !i.stale_subagents.is_empty()) {
+        ui::info("subagent files are generated from the persona: `ctmgr fix` renders them again");
     }
     if !st.foreign.is_empty() {
         ui::info("untracked: `ctmgr adopt <name>` publishes and tracks it, `ctmgr ignore <name>` stops listing it");
@@ -2343,7 +2363,27 @@ fn cmd_guide(ctx: &Ctx, registry: Option<String>) -> Result<ExitCode> {
 }
 
 fn cmd_fix(ctx: &Ctx) -> Result<ExitCode> {
-    let root = project_root(&ctx.cwd).context("not inside a project or git repository")?;
+    let cfg = config::load()?;
+    let mut rendered = install::refresh_subagents(&install::Scope::Machine, &cfg)?;
+    if let Some(root) = Project::find(&ctx.cwd) {
+        rendered.extend(install::refresh_subagents(
+            &install::Scope::Project(root),
+            &cfg,
+        )?);
+    }
+    if !ctx.json {
+        for f in &rendered {
+            ui::ok(&format!("rendered {f} from its persona again"));
+        }
+    }
+    let Some(root) = project_root(&ctx.cwd) else {
+        if ctx.json {
+            ctx.print(&rendered)?;
+        } else if rendered.is_empty() {
+            ui::info("nothing to fix outside a project");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
     let fix = agentsmd::apply(&root)?;
     if ctx.json {
         ctx.print(&fix)?;
@@ -2373,19 +2413,31 @@ fn cmd_fix(ctx: &Ctx) -> Result<ExitCode> {
 
 // ----- spaces -----
 
-fn parse_vars(raw: &[String]) -> Result<space::Vars> {
+/// `--var name=value` pairs. Only list variables split on commas.
+fn parse_vars(raw: &[String], chain: &space::Chain) -> Result<space::Vars> {
+    let known = chain.variables();
     let mut out = space::Vars::new();
     for r in raw {
         let (k, v) = r
             .split_once('=')
             .with_context(|| format!("--var takes name=value, got `{r}`"))?;
-        out.insert(
-            k.trim().to_string(),
-            v.split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
-        );
+        let k = k.trim();
+        if k == "project" && !known.iter().any(|x| x.name == k) {
+            out.insert(k.to_string(), vec![v.trim().to_string()]);
+            continue;
+        }
+        let Some(var) = known.iter().find(|x| x.name == k) else {
+            let names: Vec<&str> = known.iter().map(|x| x.name.as_str()).collect();
+            bail!(
+                "the template has no variable `{k}`; its variables: {}",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            );
+        };
+        out.insert(k.to_string(), space::split_list(var, v.trim()));
     }
     Ok(out)
 }
@@ -2422,7 +2474,7 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
             let r = Reference::parse(&template)?;
             let chain = space::resolve(&mut regs, &r, None)?;
             let dest = ctx.cwd.join(&dir);
-            let mut vars = parse_vars(&vars)?;
+            let mut vars = parse_vars(&vars, &chain)?;
             let given: Vec<String> = vars.keys().cloned().collect();
             if !vars.contains_key("project") {
                 if let Some(n) = dest.file_name() {
@@ -2461,13 +2513,17 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
                 ui::info("the space is a git repository with nothing committed yet; review it, then commit");
             }
         }
-        SpaceCmd::Adopt { template, vars } => {
+        SpaceCmd::Adopt {
+            template,
+            vars,
+            add_missing,
+        } => {
             let root = project_root(&ctx.cwd).context("not inside a git repository")?;
             let r = Reference::parse(&template)?;
             let chain = space::resolve(&mut regs, &r, None)?;
-            let mut vars = parse_vars(&vars)?;
+            let mut vars = parse_vars(&vars, &chain)?;
             ask_vars(ctx, &chain, &mut vars)?;
-            let a = space::adopt(&mut regs, &chain, &vars, &root)?;
+            let a = space::adopt(&mut regs, &chain, &vars, &root, add_missing)?;
             if ctx.json {
                 ctx.print(&a)?;
             } else {
@@ -2475,12 +2531,27 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
                     "this repository now follows {}@{}",
                     a.template, a.version
                 ));
+                match a.agents_md {
+                    agentsmd::Fix::Renamed => {
+                        ui::ok("renamed CLAUDE.md to AGENTS.md and linked CLAUDE.md to it")
+                    }
+                    agentsmd::Fix::Linked => ui::ok("CLAUDE.md now links to AGENTS.md"),
+                    agentsmd::Fix::NeedsMerge(ref brief) => {
+                        ui::alert("AGENTS.md and CLAUDE.md differ; merging them needs judgement");
+                        ui::info(&format!("have your agent follow {}", paths::tilde(brief)));
+                    }
+                    _ => {}
+                }
+                for m in &a.added {
+                    println!("  added from the template: {m}");
+                }
                 for m in &a.missing {
                     println!("  missing: {m}");
                 }
                 for m in &a.differing_managed {
                     println!("  differs from the template (managed): {m}");
                 }
+                print_outcomes(ctx, &a.installed)?;
                 for m in &a.requires_missing {
                     println!("  required item not installed: {m}");
                 }
@@ -2488,7 +2559,15 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
                     && a.differing_managed.is_empty()
                     && a.requires_missing.is_empty())
                 {
-                    ui::info("bring these in by hand or with your agent; `ctmgr install <item>` adds required items");
+                    if !a.missing.is_empty() {
+                        ui::info("`ctmgr space adopt <template> --add-missing` writes the missing files from the template");
+                    }
+                    if !a.differing_managed.is_empty() {
+                        ui::info("managed files that differ count as edited; the next `space upgrade` keeps them and lists them in its brief");
+                    }
+                    if !a.requires_missing.is_empty() {
+                        ui::info("fix the cause, then `ctmgr install --project <item>`");
+                    }
                 }
             }
         }

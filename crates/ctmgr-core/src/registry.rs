@@ -412,6 +412,18 @@ impl Registries {
     pub fn all(&mut self) -> Result<&mut Vec<Registry>> {
         if !self.loaded {
             if self.cfg.registries.is_empty() {
+                let urls: Vec<String> = std::env::current_dir()
+                    .ok()
+                    .and_then(|d| crate::state::Project::find(&d))
+                    .and_then(|r| crate::state::Project::open(&r).ok())
+                    .map(|p| p.file.registries.values().cloned().collect())
+                    .unwrap_or_default();
+                if let Some(url) = urls.first() {
+                    bail!(
+                        "no registry configured; this project uses {url}: run `ctmgr install` to \
+                         add it and install what the project lists, or `ctmgr setup --url {url} -y`"
+                    );
+                }
                 bail!("no registry configured; run `ctmgr setup` (or `ctmgr registry add <name> <url>`)");
             }
             let interval = crate::config::parse_duration(&self.cfg.fetch_interval)?;

@@ -62,6 +62,10 @@ files; edit the persona. An installed item that was edited is an improvement in 
 - `ctmgr merge <name>`: bring in a newer registry version, keeping the edit
 - `ctmgr detach <name>`: keep it locally, untracked
 
+After editing a persona, `ctmgr fix` renders its subagent files again. If
+`upload` says you do not own the namespace, ask the user: an owner can add
+them (`ctmgr namespace add-owner`), or they `fork` it as their own item.
+
 ## Spaces
 
 `ctmgr space new <template> <dir>` creates a project from a template.

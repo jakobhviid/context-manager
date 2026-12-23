@@ -27,6 +27,9 @@ pub struct ItemStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub pinned: bool,
+    /// Personas: rendered subagent files older than the persona's files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stale_subagents: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -54,7 +57,7 @@ impl Status {
     pub fn has_problems(&self) -> bool {
         self.items
             .iter()
-            .any(|i| i.state != "current" && i.state != "pinned")
+            .any(|i| (i.state != "current" && i.state != "pinned") || !i.stale_subagents.is_empty())
             || matches!(
                 self.agents_md,
                 Some(agentsmd::Fix::Renamed | agentsmd::Fix::Linked | agentsmd::Fix::NeedsMerge(_))
@@ -121,13 +124,14 @@ pub fn status(regs: &mut Registries, cwd: &Path, machine: bool, project: bool) -
                 scope: scope.label(),
                 kind: it.kind,
                 name: it.name.clone(),
-                registry: reg_name,
+                registry: reg_name.clone(),
                 version: it.version.clone(),
                 latest,
                 state,
                 category: it.category.clone(),
                 reason: it.reason.clone(),
                 pinned: it.pinned,
+                stale_subagents: install::stale_subagents(scope, it, &reg_name, &setting),
             });
         }
         for (kind, name, path) in install::foreign(scope, &setting, &ignore)? {

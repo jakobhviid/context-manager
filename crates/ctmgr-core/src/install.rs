@@ -115,6 +115,107 @@ fn canonical_dir(scope: &Scope, kind: Kind, short: &str) -> Result<PathBuf> {
     Ok(base.join(kind.dir()).join(short))
 }
 
+/// The subagent files a persona renders to, with their text, from the persona's
+/// files as they are now.
+fn subagent_files(
+    scope: &Scope,
+    agents: &[&'static Agent],
+    short: &str,
+    files_dir: &Path,
+    source: &str,
+) -> Result<Vec<(PathBuf, String)>> {
+    let mut meta = item::read_meta(Kind::Persona, files_dir)?;
+    meta.name = short.to_string();
+    let body = item::read_body(Kind::Persona, files_dir)?;
+    let mut out = Vec::new();
+    for a in agents {
+        let Some((pdir, udir, fmt)) = a.subagents else {
+            continue;
+        };
+        let dir = match scope {
+            Scope::Machine => agents::at(udir)?,
+            Scope::Project(root) => root.join(pdir),
+        };
+        out.push((
+            dir.join(fmt.file_name(short)),
+            render::subagent(fmt, &meta, &body, source),
+        ));
+    }
+    Ok(out)
+}
+
+/// The rendered subagent files of an installed persona that no longer match
+/// its files (edited since they were rendered), as (path, current text).
+fn subagents_due(
+    scope: &Scope,
+    it: &Installed,
+    reg_name: &str,
+    setting: &str,
+) -> Result<Vec<(PathBuf, String)>> {
+    if it.kind != Kind::Persona || it.rendered.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = files_of(scope, it);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let short = Path::new(&it.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let source = format!("{reg_name}:{}@{}", it.name, it.version);
+    let agents = agents_for(scope, setting);
+    let listed: Vec<PathBuf> = it.rendered.iter().map(|r| abs(scope, r)).collect();
+    Ok(subagent_files(scope, &agents, &short, &dir, &source)?
+        .into_iter()
+        .filter(|(at, text)| {
+            listed.contains(at) && fs::read_to_string(at).ok().as_ref() != Some(text)
+        })
+        .collect())
+}
+
+/// Rendered subagent files that lag behind their persona's files.
+pub fn stale_subagents(
+    scope: &Scope,
+    it: &Installed,
+    reg_name: &str,
+    setting: &str,
+) -> Vec<String> {
+    subagents_due(scope, it, reg_name, setting)
+        .map(|v| v.into_iter().map(|(at, _)| rel(scope, &at)).collect())
+        .unwrap_or_default()
+}
+
+/// Render a persona's subagent files again from its files; returns the files written.
+pub fn rerender_subagents(
+    scope: &Scope,
+    it: &Installed,
+    reg_name: &str,
+    setting: &str,
+) -> Result<Vec<String>> {
+    let mut done = Vec::new();
+    for (at, text) in subagents_due(scope, it, reg_name, setting)? {
+        fs::write(&at, text)?;
+        done.push(rel(scope, &at));
+    }
+    Ok(done)
+}
+
+/// Render every installed persona's stale subagent files in `scope` again.
+pub fn refresh_subagents(scope: &Scope, cfg: &crate::config::Config) -> Result<Vec<String>> {
+    let mut done = Vec::new();
+    for it in &load_state(scope)?.items {
+        let reg_name = cfg
+            .registries
+            .iter()
+            .find(|r| r.id.as_deref() == Some(it.registry.as_str()))
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| it.registry.clone());
+        done.extend(rerender_subagents(scope, it, &reg_name, &cfg.agents)?);
+    }
+    Ok(done)
+}
+
 fn agents_for(scope: &Scope, setting: &str) -> Vec<&'static Agent> {
     match scope {
         Scope::Machine => agents::selected(setting),
@@ -221,11 +322,17 @@ pub fn place(
 
     let canonical = canonical_dir(scope, item.kind, &short)?;
     if previous.is_none() && fsx::exists(&canonical) {
-        bail!(
-            "{} exists and was not installed by ctmgr; adopt it (`ctmgr adopt {}`) or install under another name with --as",
-            canonical.display(),
-            short
-        );
+        if !opts.discard {
+            bail!(
+                "{} exists and was not installed by ctmgr; publish it first (`ctmgr adopt {}`), \
+                 replace it with --discard (a copy is kept), or install under another name with --as",
+                canonical.display(),
+                short
+            );
+        }
+        let kept = keep_copy(&canonical, &short)?;
+        crate::ui::info(&format!("kept the local copy in {}", paths::tilde(&kept)));
+        fsx::remove(&canonical)?;
     }
 
     let files_dir = match scope {
@@ -312,22 +419,12 @@ pub fn place(
             }
         }
         Kind::Persona if !opts.no_subagents => {
-            let meta = item::read_meta(item.kind, &files_dir)?;
-            let body = item::read_body(item.kind, &files_dir)?;
             let source = format!("{}:{}@{v}", reg.name, item.full());
-            for a in &agents {
-                let Some((pdir, udir, fmt)) = a.subagents else {
-                    continue;
-                };
-                let dir = match scope {
-                    Scope::Machine => agents::at(udir)?,
-                    Scope::Project(root) => root.join(pdir),
-                };
-                let at = dir.join(fmt.file_name(&short));
-                let mut m = meta.clone();
-                m.name = short.clone();
-                fs::create_dir_all(&dir)?;
-                fs::write(&at, render::subagent(fmt, &m, &body, &source))?;
+            for (at, text) in subagent_files(scope, &agents, &short, &files_dir, &source)? {
+                if let Some(dir) = at.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                fs::write(&at, text)?;
                 rendered.push(rel(scope, &at));
             }
         }
@@ -704,7 +801,7 @@ pub fn restore(regs: &mut Registries, root: &Path) -> Result<Vec<Outcome>> {
 }
 
 /// Remove store versions that no installed item uses.
-pub fn cleanup() -> Result<Vec<String>> {
+pub fn cleanup(dry_run: bool) -> Result<Vec<String>> {
     let st = state::machine()?;
     let used: Vec<PathBuf> = st
         .items
@@ -722,7 +819,9 @@ pub fn cleanup() -> Result<Vec<String>> {
                 for ver in fs::read_dir(name.path())?.flatten() {
                     let p = fs::canonicalize(ver.path())?;
                     if !used.contains(&p) && !st.items.iter().any(|i| paths::expand(&i.path) == p) {
-                        fs::remove_dir_all(&p)?;
+                        if !dry_run {
+                            fs::remove_dir_all(&p)?;
+                        }
                         removed.push(paths::tilde(&p));
                     }
                 }

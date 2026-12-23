@@ -102,6 +102,13 @@ pub struct Reference {
 
 impl Reference {
     pub fn parse(s: &str) -> Result<Reference> {
+        if s.starts_with('.') || s.starts_with('/') || s.starts_with('~') || s.contains("/./") {
+            bail!(
+                "`{s}` looks like a path; this command takes an item name such as \
+                 `team/pr-review` (`ctmgr upload <path>` publishes a folder, \
+                 `ctmgr adopt <path>` publishes and tracks it)"
+            );
+        }
         let (body, sel) = match s.rsplit_once('@') {
             Some((b, v)) => (b, Some(v)),
             None => (s, None),

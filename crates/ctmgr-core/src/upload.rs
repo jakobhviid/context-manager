@@ -181,6 +181,13 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
     let ignore = regs.cfg.ignore.clone();
     let src = find_source(req, cwd, &agent_setting, &ignore)?;
     let meta = item::validate_as(src.kind, &src.dir, &src.name)?;
+    if item::SCAFFOLD_DESCRIPTIONS.contains(&meta.description.trim()) {
+        bail!(
+            "{}: `description` is still the placeholder from `ctmgr new`; write what the item does \
+             and when to use it (agents choose by it)",
+            src.kind.manifest()
+        );
+    }
     let size: u64 = hash::list_files(&src.dir)?
         .iter()
         .filter_map(|f| std::fs::metadata(src.dir.join(f)).ok())
@@ -265,9 +272,18 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
             );
         }
         if !reg.is_owner(&namespace, email.as_deref()) {
+            let owners = reg
+                .manifest
+                .namespaces
+                .get(&namespace)
+                .map(|n| n.owners.join(", "))
+                .unwrap_or_default();
             bail!(
-                "you ({}) are not an owner of namespace `{namespace}` in registry `{}`",
+                "you ({}) are not an owner of namespace `{namespace}` in registry `{}` (owners: {owners}); \
+                 an owner can add you with `ctmgr namespace add-owner {namespace} <your email> --registry {}`, \
+                 or publish it in a namespace you own with `--namespace <yours>`",
                 email.as_deref().unwrap_or("no git user.email"),
+                reg.name,
                 reg.name
             );
         }

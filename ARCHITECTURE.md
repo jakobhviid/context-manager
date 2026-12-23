@@ -600,8 +600,9 @@ version = "2.1.0"
 ```
 
 `ctmgr space adopt <template>` does the same for an existing repository
-without writing any files: it records the template and version and
-reports how far the project is from it.
+without overwriting any file: it records the template and version, installs
+the required items, and reports how far the project is from it;
+`--add-missing` also writes the template files the repository lacks.
 
 ### Upgrading
 

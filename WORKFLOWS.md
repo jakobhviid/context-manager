@@ -50,6 +50,9 @@ write or adopt  ->  upload  ->  install  ->  use and edit  ->  upload again
 | pinned | frozen at one exact version (`@5.1.2`, or `ctmgr pin`); `update` leaves it alone |
 | edited | an installed item whose files differ from the version installed |
 
+Commands that take an item (`install`, `show`, `update`, ...) take its name,
+never a path. `upload` and `adopt` also take a folder path.
+
 Names can be short when they are unambiguous: `pr-review`, `team/pr-review` and
 `company:team/pr-review@2` all work. When two registries hold the same item
 (after a `copy`, say), ctmgr lists both and asks for the long form.
@@ -71,6 +74,8 @@ Names can be short when they are unambiguous: `pr-review`, `team/pr-review` and
 | "put this existing repo under a template" | 9 |
 | "the template has a new version" | 10 |
 | "make a template" | 11 |
+| "let Kim publish in our namespace" / "not an owner of namespace" | 12, and 5 |
+| "fail CI when the agent setup is outdated" | `--json` and exit codes, at the end |
 | "start a registry for the team" | 12 |
 | what a status means | Reading `status`, at the end |
 
@@ -244,11 +249,23 @@ myself", "private" or "not yet for the team", pass `--to` their own registry;
 `ctmgr registry list` shows which is which (`*` marks the default).
 
 `adopt` keeps a copy of the original under ctmgr's state folder before it
-replaces the folder with the installed version, so nothing is lost.
+replaces the folder with the installed version, so nothing is lost. The
+installed copy goes back where the original was: a skill adopted from a
+project's `.claude/skills/` comes back at project scope, in `.agents/skills/`
+with a link from `.claude/skills/`, so git shows the old file as deleted and
+the new one as added. To have it on the whole machine too, `ctmgr install
+<name> --global`.
 
 Your namespace is the local part of your git email unless the registry is
-configured otherwise; a registry refuses uploads to namespaces you do not own.
-A first upload is `1.0.0`.
+configured otherwise; a registry refuses uploads to namespaces you do not own
+(a registry made by `ctmgr init` has an open `team` namespace and one owned by
+you). A first upload is `1.0.0`. `upload` refuses an item whose
+description is still the placeholder `ctmgr new` wrote.
+
+Registry commands differ in one flag: those that publish into a registry
+(`upload`, `adopt`, `fork`, `copy`, `move`) take `--to`; those that change a
+registry's settings (`namespace create`, `namespace add-owner`) take
+`--registry`.
 Write good `description`, `use_when` and `not_for` lines: they are what
 `suggest` and every agent choose by.
 
@@ -274,6 +291,9 @@ the stored copy of that version; ctmgr knows the published content by its hash,
 treats that copy as edited, and never hands it out as the published version
 again (installing that version later restores the published files and keeps
 the edited copy aside). Never edit generated subagent files; edit the persona.
+The subagent files (`.claude/agents/<name>.md` and the like) are rendered from
+the persona, so after editing it they lag behind: `status` says so, and
+`ctmgr fix` renders them again.
 
 Then pick one:
 
@@ -288,11 +308,28 @@ Then pick one:
 Which bump: `patch` for a fix or a clarification that does not change what the
 item does; `minor` for a new step, rule or capability that keeps what was
 there; `major` when it changes behaviour people rely on, such as removing a
-step or renaming something other items refer to.
+step or renaming something other items refer to. A major version reaches
+everyone who installed without a selector on their next `update`; those who
+installed with `@1` stay on 1.x. So for a breaking change, say what breaks in
+the `-m` message, and tell people who need time to `ctmgr pin <name>` or
+install `<name>@1` first.
 
 After `upload`, your installed copy is the new version and `status` shows it
 `current`. This holds with or without `--to`, as long as the target is the
-registry the item came from.
+registry the item came from. `upload` writes the new `metadata.version` into
+the item's manifest, in the installed files too.
+
+An installed item keeps its own namespace when you upload it. If you do not
+own that namespace (a colleague's `team/` item, say), `upload` refuses and
+names the owners. Then either an owner adds you
+(`ctmgr namespace add-owner team kim@example.com --registry company`) and you
+upload again, or you publish your version as a separate item
+(`ctmgr fork pr-review pr-review-kim`). Do not pick for the user; ask which
+they want.
+
+To get the registry version back after `detach`, `ctmgr install <name>
+--discard`: the detached files are set aside (a copy is kept) and the
+registry version is installed in their place.
 
 `upload` refuses when someone published a newer version since you installed
 yours, and names `merge`: publishing over it would silently drop their work.
@@ -313,13 +350,20 @@ ctmgr pin pr-review 2.0.0          # go back to 2.0.0 and freeze
 ctmgr unpin pr-review
 ctmgr versions pr-review           # every version with its date and message
 ctmgr uninstall pr-review          # remove it (refuses with local edits unless --discard)
+ctmgr cleanup --dry-run            # what cleanup would remove
 ctmgr cleanup                      # remove stored versions nothing uses
 ```
 
 `update` never overwrites an edited item; it says so and you choose in use
 case 5. In a project, commit after updating so colleagues get the same versions.
 On the machine, each version is stored once and links point at it, so going
-back is instant and `cleanup` frees the old ones.
+back is instant and `cleanup` frees the old ones. ctmgr's own footprint is
+small (registry clones and stored versions under `~/.local/share/ctmgr`); it
+is rarely what fills a disk.
+
+`status` and `update` fetch a registry when the last fetch is older than
+`fetch_interval` (10 minutes). Right after a colleague publishes, pass
+`--refresh` to see it.
 
 ## 7. Promote from your registry to the company's
 
@@ -377,7 +421,9 @@ the templates it extends, with their defaults. `space new` renders the
 template's files with your variables (in a terminal it asks for any not given;
 outside one it uses the defaults; a variable without a default is required,
 and `show` marks it `[required]`; `project` defaults to the folder name) and
-prints where each value came from. It creates one
+prints where each value came from. Only list variables split `--var` values
+on commas (`--var people=alice,bob`); `--var "purpose=Churn, in Q3"` stays
+one value. A name the template does not have is refused. It creates one
 `temp/<person>/` per person, installs the items the template requires into the
 project, writes `AGENTS.md` with `CLAUDE.md` linked, and records the template
 and version in `ctmgr.toml`. Colleagues clone the repository and have
@@ -394,14 +440,26 @@ should now follow a template so it can be upgraded.
 
 ```sh
 cd old-project
-ctmgr space adopt team/report-space
-ctmgr fix                          # AGENTS.md / CLAUDE.md
+ctmgr space adopt team/report-space                 # record it, see what is missing
+ctmgr space adopt team/report-space --add-missing   # also write the missing files
 ```
 
-`adopt` records the template and reports the distance: template files that are
-missing, managed files that differ, required items that are not installed. It
-changes nothing else; bring the rest in by hand or with your agent, and install
-the required items with `ctmgr install <item> --project`.
+`space adopt` records the template in `ctmgr.toml`, installs the items the
+template requires at project scope, applies the instruction-file rule (a lone
+`CLAUDE.md` becomes `AGENTS.md` with `CLAUDE.md` linked, content unchanged),
+and reports the distance: template files that are missing and managed files
+that differ. Existing files are never overwritten. With `--add-missing` it
+writes the missing files from the template; without it, nothing else changes.
+
+Pick the template that fits the work (`ctmgr list --kind space`, then
+`ctmgr show <template>` for its files and variables); `basic-space` is the
+general base.
+
+A managed file that differs from the template counts as edited. The next
+`space upgrade` leaves it alone and lists it in the brief, so a customised
+`AGENTS.md` or workflow file is never overwritten. The instruction-file rule
+itself (one `AGENTS.md`, `CLAUDE.md` a link) is not optional: it only moves
+content, never changes it.
 
 ## 10. Upgrade a space when its template improves
 
@@ -452,7 +510,7 @@ git clone git@github.com:acme/context-registry.git && cd context-registry
 ctmgr init --push                  # samples, namespaces, tags
 ctmgr check                        # validation; CI runs it, exits 1 on errors
 ctmgr namespace create acme-infra
-ctmgr namespace add-owner acme-infra bob@acme.example
+ctmgr namespace add-owner acme-infra bob@acme.example   # bob may publish there too
 ```
 
 `init` writes `registry.toml` with a stable id, the `general` and `space`
@@ -497,9 +555,12 @@ produces at most one note a day, never a question.
 | `unknown-registry` | its registry is not configured here | `ctmgr registry add` |
 | not from a registry | in an agent's folder, not installed by ctmgr | `ctmgr adopt` or `ctmgr ignore` |
 
+A persona whose subagent files lag behind its edited files gets a line under
+it; `ctmgr fix` renders them again.
+
 Below the items, `status` reports the project's instruction files and its space
 (template, version, a pending upgrade, edited managed files). It exits `1`
-whenever something needs attention, so it can gate CI.
+whenever something needs attention, local edits included.
 
 ## Which scope
 
@@ -533,3 +594,19 @@ Every command takes `--json` and then prints one JSON document on stdout;
 progress and notes go to stderr. Errors become `{"error": "..."}`. Exit codes:
 `0` success, `1` an error (or, for `status` and `check`, something to attend
 to), `2` a usage error.
+
+A CI check that fails only when the project's items are behind, and names
+them (local edits do not fail it; the runner needs read access to the
+registry):
+
+```sh
+ctmgr setup --url "$REGISTRY_URL" -y
+st=$(ctmgr status --project --refresh --json || true)   # status exits 1 on any attention item
+behind=$(echo "$st" | jq -r '.items[]
+  | select(.state == "outdated" or .state == "edited-outdated" or .state == "missing")
+  | "\(.name) \(.version) -> \(.latest) (\(.state))"')
+if [ -n "$behind" ]; then echo "$behind"; exit 1; fi
+```
+
+Plain `ctmgr status --project` is the stricter gate: it also fails on local
+edits, an unlinked `CLAUDE.md` and a pending space upgrade.

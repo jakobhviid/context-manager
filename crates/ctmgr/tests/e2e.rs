@@ -228,6 +228,43 @@ fn personas_go_into_the_project_and_restore_from_the_lock() {
     assert!(proj
         .join(".agents/personas/security-reviewer/PERSONA.md")
         .is_file());
+
+    // An edited persona leaves its subagent file behind until `fix`.
+    let persona = proj.join(".agents/personas/security-reviewer/PERSONA.md");
+    let sub = proj.join(".claude/agents/security-reviewer.md");
+    let mut text = fs::read_to_string(&persona).unwrap();
+    text.push_str("\n- Watch for secrets in logs.\n");
+    fs::write(&persona, text).unwrap();
+    s.ctmgr(&proj)
+        .arg("status")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("older than the persona"));
+    s.ctmgr(&proj).arg("fix").assert().success();
+    assert!(fs::read_to_string(&sub)
+        .unwrap()
+        .contains("secrets in logs"));
+
+    // After detach, --discard brings the registry version back.
+    s.ctmgr(&proj)
+        .args(["detach", "security-reviewer"])
+        .assert()
+        .success();
+    s.ctmgr(&proj)
+        .args(["install", "security-reviewer"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--discard"));
+    s.ctmgr(&proj)
+        .args(["install", "security-reviewer", "--discard"])
+        .assert()
+        .success();
+    assert!(!fs::read_to_string(&persona)
+        .unwrap()
+        .contains("secrets in logs"));
+    assert!(!fs::read_to_string(&sub)
+        .unwrap()
+        .contains("secrets in logs"));
 }
 
 #[test]
@@ -329,10 +366,22 @@ fn several_registries_need_a_target_and_items_can_be_copied() {
         .assert()
         .success();
 
+    // The scaffold's placeholder description is refused.
     s.ctmgr(&s.root)
         .args(["new", "skill", "draft"])
         .assert()
         .success();
+    s.ctmgr(&s.root)
+        .args(["upload", "./draft", "--to", "mine"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("placeholder"));
+    let md = s.root.join("draft/SKILL.md");
+    let text = std::fs::read_to_string(&md).unwrap().replace(
+        "What this skill does and when to use it. Name the triggers.",
+        "Drafts release notes from merged pull requests.",
+    );
+    std::fs::write(&md, text).unwrap();
     s.ctmgr(&s.root)
         .args(["upload", "./draft"])
         .assert()

@@ -248,6 +248,13 @@ pub fn set_metadata_name(kind: Kind, dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The descriptions `ctmgr new` writes, which must be replaced before publishing.
+pub const SCAFFOLD_DESCRIPTIONS: [&str; 3] = [
+    "What this skill does and when to use it. Name the triggers.",
+    "Who this is, and the point of view they review from.",
+    "What spaces made from this template are for",
+];
+
 /// Validate an item folder against SPEC section 3. Returns the meta on success.
 pub fn validate(kind: Kind, dir: &Path) -> Result<Meta> {
     let folder = dir

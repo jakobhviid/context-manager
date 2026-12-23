@@ -17,9 +17,16 @@ delete its entry.
   change in a base reaches a space only when the extending template is
   republished, and its own note has to repeat what changed. Recording each
   layer's version in `ctmgr.toml` would let the brief include every layer.
-- **Stale subagent files.** Editing a persona's `PERSONA.md` does not re-render
-  its subagent files; they catch up on the next `update`, `merge` or upload.
-  `status` should flag it, and `fix` (or a `render` command) redo it.
+- **Plain installs follow major versions.** `install <name>` records no
+  selector, so a publisher's major bump reaches every such install on the next
+  `update`. Recording `@<major>` by default (as Cargo does) would make "don't
+  surprise people" the default; it changes what existing locks mean, so it
+  needs a decision.
+- **Missing space files in `status`.** After `space adopt` without
+  `--add-missing`, `status` says everything is current even though template
+  files are missing; only `space adopt` reports the distance.
+- **Detached personas keep their subagent files.** `detach` leaves the
+  rendered files as they are and ctmgr no longer renders them.
 - **Project shadows machine.** A project item with the same name as a machine
   item shadows it; `status` does not yet warn when their versions differ.
 - **`install --link`.** Linking a project item to a working copy on this machine,

@@ -383,10 +383,23 @@ pub struct Adopted {
     pub differing_managed: Vec<String>,
     pub requires_missing: Vec<String>,
     pub agents_md: agentsmd::Fix,
+    /// Template files written because the repository lacked them (`--add-missing`).
+    pub added: Vec<String>,
+    /// Required items, installed at project scope.
+    pub installed: Vec<install::Outcome>,
 }
 
 /// Record that the repository at `root` follows `chain`, and report the distance.
-pub fn adopt(regs: &mut Registries, chain: &Chain, given: &Vars, root: &Path) -> Result<Adopted> {
+/// With `add_missing`, write the template's files the repository lacks; existing
+/// files are never touched.
+pub fn adopt(
+    regs: &mut Registries,
+    chain: &Chain,
+    given: &Vars,
+    root: &Path,
+    add_missing: bool,
+) -> Result<Adopted> {
+    let agents_md = agentsmd::apply(root)?;
     let mut vars = given.clone();
     for v in chain.variables() {
         vars.entry(v.name.clone()).or_insert_with(|| {
@@ -404,6 +417,7 @@ pub fn adopt(regs: &mut Registries, chain: &Chain, given: &Vars, root: &Path) ->
     let files = render(chain, &vars, &tmp)?;
     let set = managed_set(&chain.managed())?;
     let mut missing = Vec::new();
+    let mut added = Vec::new();
     let mut differing = Vec::new();
     for f in &files {
         let s = f.display().to_string();
@@ -412,7 +426,20 @@ pub fn adopt(regs: &mut Registries, chain: &Chain, given: &Vars, root: &Path) ->
         }
         let here = root.join(f);
         if !fsx::exists(&here) {
-            missing.push(s);
+            if add_missing {
+                if let Some(dir) = here.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                let from = tmp.join(f);
+                if from.is_symlink() {
+                    fsx::symlink(&fs::read_link(&from)?, &here)?;
+                } else {
+                    fs::copy(&from, &here)?;
+                }
+                added.push(s);
+            } else {
+                missing.push(s);
+            }
         } else if set.is_match(f)
             && here.is_file()
             && fs::read(&here).ok() != fs::read(tmp.join(f)).ok()
@@ -440,22 +467,23 @@ pub fn adopt(regs: &mut Registries, chain: &Chain, given: &Vars, root: &Path) ->
         .into_iter()
         .filter(|m| !differing.contains(&m.path))
         .collect();
-    let requires_missing: Vec<String> = chain
-        .requires()
-        .into_iter()
-        .filter(|r| {
-            let short = r
-                .split('@')
-                .next()
-                .unwrap_or(r)
-                .rsplit('/')
-                .next()
-                .unwrap_or(r);
-            project.lock.find_any(short).is_empty()
-        })
-        .collect();
     project.save()?;
-    let agents_md = agentsmd::apply(root)?;
+    let mut installed = Vec::new();
+    let mut requires_missing = Vec::new();
+    for r in chain.requires() {
+        let mut reference = Reference::parse(&r)?;
+        if reference.registry.is_none() {
+            reference.registry = Some(reg_name.clone());
+        }
+        let opts = install::Options {
+            reason: Some("space".into()),
+            ..install::Options::default()
+        };
+        match install::install(regs, &reference, &Scope::Project(root.to_path_buf()), &opts) {
+            Ok(o) => installed.push(o),
+            Err(e) => requires_missing.push(format!("{r}: {e:#}")),
+        }
+    }
     Ok(Adopted {
         template: format!("{reg_name}:{}", chain.item.full()),
         version: chain.version.to_string(),
@@ -463,6 +491,8 @@ pub fn adopt(regs: &mut Registries, chain: &Chain, given: &Vars, root: &Path) ->
         differing_managed: differing,
         requires_missing,
         agents_md,
+        added,
+        installed,
     })
 }
 
