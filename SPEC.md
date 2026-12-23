@@ -22,22 +22,26 @@ Names are unique within a namespace across all kinds.
 
 ### Versions and selectors
 
-Versions are semver `MAJOR.MINOR.PATCH`. A leading `v` is accepted on input and
-never stored.
+An item's versions are a counter: `1`, `2`, `3`. Every upload is the next
+whole number; there is no patch, minor or major, because nothing compiles
+against a skill, and an item that would start doing something else becomes a
+new item (`fork`). A leading `v` is accepted on input and never stored.
+
+Versions published before counters (`1.1.0`, by ctmgr 1.x) are read as they
+are and sort among the counters (`1` < `1.1.0` < `2`); `1.0.0` reads as `1`.
+The next upload after `1.1.0` is `2`.
 
 | Selector | Matches |
 |---|---|
-| none | the highest version |
-| `5` | the highest `5.x.y` |
-| `5.1` | the highest `5.1.x` |
-| `5.1.2` | exactly `5.1.2` |
+| none | the highest version (follows updates) |
+| `3` | exactly `3` (a pin) |
 
 ### Tags
 
 A published version is an annotated git tag in its registry:
 
 ```
-<namespace>/<name>@<version>        e.g. energy/dso@1.2.0
+<namespace>/<name>@<version>        e.g. energy/dso@3
 ```
 
 The tag message is the upload message. The tag is the authority on which
@@ -94,12 +98,12 @@ shape:
 name: dso
 description: Distribution System Operator. Reviews from a local-grid, infrastructure-first view.
 metadata:
-  version: 1.2.0
+  version: 3
   category: general
   use_when: Reviewing anything that touches grid capacity, connections or tariffs.
   not_for: Transmission-level questions; use energy/tso.
   language: en
-  derived_from: r-5d1f0c7a9b3e:energy/dso@1.1.0
+  derived_from: r-5d1f0c7a9b3e:energy/dso@2
 ---
 ```
 
@@ -122,10 +126,10 @@ they are.
 ```toml
 name = "report-space"
 description = "A report built from meetings and documents"
-version = "1.0.0"                       # mirrors the tag; written by `upload`
+version = "1"                           # mirrors the tag; written by `upload`
 category = "space"                      # optional
-extends = "acme/basic-space@1"        # optional; a space template in the same registry
-requires = ["acme/persona-review@1"]    # items installed into every new space
+extends = "acme/basic-space"           # optional; a space template in the same registry
+requires = ["acme/persona-review"]      # items installed into every new space; `@3` pins
 managed = ["SPACE.md", "tools/**"]      # paths ctmgr keeps owning after creation
 
 [[variables]]
@@ -146,8 +150,9 @@ default = ""
   exactly `{{name}}` of a list variable expands to one copy per value, so
   `temp/{{people}}/README.md` becomes one folder per person.
 - Files that are not UTF-8 are copied without replacement.
-- `migrations/<version>.md` describes what changed in that version and what a
-  space must do. A minor or major version must have one.
+- `migrations/<version>.md` (`3.md`) describes what changed in that version and
+  what a space must do. It is optional; without one the upgrade brief has only
+  the template diff for that version, and `upload` says so.
 - With `extends`, the base is rendered first and this template's `files/` are
   written on top. `requires`, `managed` and `variables` are the union of both.
 
@@ -197,10 +202,10 @@ format = 1
 kind = "skill"
 registry = "r-5d1f0c7a9b3e"
 name = "acme/pr-review"         # full name
-version = "1.4.0"
+version = "4"
 commit = "9c1e0b7…"             # commit of the tag
 hash = "sha256:6f2c…"           # content hash at install
-selector = "1"                  # "" when following the latest
+selector = ""                   # "" follows the latest; "3" is pinned at 3
 pinned = false
 path = "~/.agents/skills/pr-review"
 links = ["~/.claude/skills/pr-review"]
@@ -219,7 +224,7 @@ format = 1
 
 [space]                                  # present when made or adopted from a template
 template = "r-5d1f0c7a9b3e:acme/report-space"
-version = "1.0.0"
+version = "1"
 pending = ""                             # target version while an upgrade is in progress
 
 [space.variables]
@@ -232,8 +237,8 @@ people = ["alice", "bob"]
 [upload]
 registry = "r-5d1f0c7a9b3e"              # standing rule for new items made here; optional
 
-[install]                                # items asked for by hand, with selectors
-"r-5d1f0c7a9b3e:energy/dso" = "1"        # "" follows the latest version
+[install]                                # items asked for by hand
+"r-5d1f0c7a9b3e:energy/dso" = ""         # "" follows the latest; "3" pins version 3
 ```
 
 ### `ctmgr.lock`
@@ -305,14 +310,15 @@ An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
 
 | Situation | Result |
 |---|---|
-| new item | `--version`, else `1.0.0` |
+| new item | `1` (`copy` and `move` keep the source's version) |
 | content equals the latest version | nothing to do |
 | changed, installed from a version older than the latest | refuse; `merge` first |
-| changed, no flag | refuse with the flags below; in a terminal, ask |
-| `--bump patch\|minor\|major` | next version from the latest |
-| `--version X.Y.Z` | must be higher than every existing version |
+| changed | the next whole number after the latest |
 | `--overwrite` | replace the latest version and move its tag |
-| space template, minor or major, no `migrations/<version>.md` | refuse |
+| space template without `migrations/<version>.md` | publish, and say the brief will have only the diff |
+
+   The first counter tag in a registry raises its `min_ctmgr` to `2.0.0`,
+   because ctmgr 1.x cannot read `name@3` and would miss those versions.
 
 6. Copy the item into the clone, write its version into the manifest, commit
    `<ns>/<name>@<version>: <message>` with the user's own git identity and

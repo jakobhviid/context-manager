@@ -1,11 +1,10 @@
 //! Publishing items to a registry (SPEC section 8), and moving or copying them
 //! between registries.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::names::Version;
 use anyhow::{bail, Context, Result};
-use semver::Version;
 use serde::Serialize;
 
 use crate::install::{self, Scope};
@@ -15,32 +14,6 @@ use crate::registry::{self, ItemRef, Registries, Registry};
 use crate::state::{Installed, Project};
 use crate::{fsx, git, hash};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Bump {
-    Patch,
-    Minor,
-    Major,
-}
-
-impl Bump {
-    pub fn parse(s: &str) -> Result<Bump> {
-        match s {
-            "patch" => Ok(Bump::Patch),
-            "minor" => Ok(Bump::Minor),
-            "major" => Ok(Bump::Major),
-            _ => bail!("--bump takes patch, minor or major"),
-        }
-    }
-
-    pub fn apply(self, v: &Version) -> Version {
-        match self {
-            Bump::Patch => Version::new(v.major, v.minor, v.patch + 1),
-            Bump::Minor => Version::new(v.major, v.minor + 1, 0),
-            Bump::Major => Version::new(v.major + 1, 0, 0),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Request {
     /// A path, or the short name of an installed or local item.
@@ -48,7 +21,7 @@ pub struct Request {
     pub to: Option<String>,
     pub namespace: Option<String>,
     pub kind: Option<Kind>,
-    pub bump: Option<Bump>,
+    /// Publish at this version instead of the next one (copy and move keep theirs).
     pub version: Option<String>,
     pub overwrite: bool,
     pub message: Option<String>,
@@ -57,26 +30,6 @@ pub struct Request {
     /// Publish under this name instead of the source's (fork, copy).
     pub rename: Option<String>,
 }
-
-/// A changed item needs a version decision. The CLI asks in a terminal.
-#[derive(Debug)]
-pub struct NeedsVersion {
-    pub name: String,
-    pub latest: String,
-}
-
-impl fmt::Display for NeedsVersion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` is at {} in the registry and your copy differs; pass --bump patch|minor|major, \
-             --version X.Y.Z, or --overwrite to replace {}",
-            self.name, self.latest, self.latest
-        )
-    }
-}
-
-impl std::error::Error for NeedsVersion {}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
@@ -321,7 +274,7 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
                     .as_deref()
                     .map(names::parse_version)
                     .transpose()?
-                    .unwrap_or_else(|| Version::new(1, 0, 0)),
+                    .unwrap_or(Version::new(1, 0, 0)),
                 false,
             ),
             Some(l) => {
@@ -333,7 +286,7 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
                         version: l.to_string(),
                         previous: Some(l.to_string()),
                         action: "unchanged",
-                        tag: names::tag(&full, l),
+                        tag: reg.tag_of(&full, l),
                     });
                 }
                 if let Some(b) = &base {
@@ -347,38 +300,33 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
                 }
                 if req.overwrite {
                     (l.clone(), true)
-                } else if let Some(b) = req.bump {
-                    (b.apply(l), false)
                 } else if let Some(v) = &req.version {
                     let v = names::parse_version(v)?;
                     if reg.versions(&full).iter().any(|x| x >= &v) {
-                        bail!("--version {v} must be higher than every published version (latest {l})");
+                        bail!(
+                            "version {v} must be higher than every published version (latest {l})"
+                        );
                     }
                     (v, false)
                 } else {
-                    return Err(NeedsVersion {
-                        name: full,
-                        latest: l.to_string(),
-                    }
-                    .into());
+                    (l.next(), false)
                 }
             }
         };
 
-        if src.kind == Kind::Space && !overwrite {
-            let is_patch = latest
-                .as_ref()
-                .is_some_and(|l| l.major == version.major && l.minor == version.minor);
-            if latest.is_some()
-                && !is_patch
-                && !src
-                    .dir
-                    .join("migrations")
-                    .join(format!("{version}.md"))
-                    .is_file()
-            {
-                bail!("a minor or major version of a space template needs migrations/{version}.md");
-            }
+        if src.kind == Kind::Space
+            && !overwrite
+            && latest.is_some()
+            && !src
+                .dir
+                .join("migrations")
+                .join(format!("{version}.md"))
+                .is_file()
+        {
+            crate::ui::info(&format!(
+                "no migrations/{version}.md: the upgrade brief for {version} will have only the diff; \
+                 add a note when projects made from the template need to change"
+            ));
         }
 
         // Write the item into the clone.
@@ -394,7 +342,15 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
         let fields_ref: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
         item::set_metadata(src.kind, &item.dir, &fields_ref)?;
 
-        let tag = names::tag(&full, &version);
+        let tag = if overwrite {
+            reg.tag_of(&full, &version)
+        } else {
+            names::tag(&full, &version)
+        };
+        // ctmgr 1.x reads only `1.2.3` tags; make it ask for an upgrade instead
+        // of missing `name@3`.
+        let needs_counters = !tag.rsplit_once('@').is_some_and(|(_, v)| v.contains('.'));
+        let raised = needs_counters && raise_min_ctmgr(&reg.dir, COUNTERS_SINCE)?;
         let msg = req.message.clone().unwrap_or_else(|| {
             if latest.is_none() {
                 "first version".into()
@@ -404,6 +360,9 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
         });
         let subject = format!("{tag}: {msg}");
         git::run(&reg.dir, &["add", "-A", "--", &item.tree_path()])?;
+        if raised {
+            git::run(&reg.dir, &["add", "--", "registry.toml"])?;
+        }
         if git::ok(&reg.dir, &["diff", "--cached", "--quiet"])? && !overwrite {
             bail!("nothing changed in the registry tree for `{full}`");
         }
@@ -654,4 +613,47 @@ fn mark_moved(reg: &mut Registry, item: &ItemRef, dest: &str) -> Result<()> {
     git::run(&reg.dir, &["push", "--quiet", "origin", "HEAD"])?;
     registry::sync(&reg.dir)?;
     Ok(())
+}
+
+/// The first ctmgr that reads counter versions (`name@3`).
+const COUNTERS_SINCE: &str = "2.0.0";
+
+/// Raise `min_ctmgr` in the registry's `registry.toml` to `min` if it is lower.
+/// Returns whether the file changed.
+fn raise_min_ctmgr(dir: &Path, min: &str) -> Result<bool> {
+    let path = dir.join("registry.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let want = registry::parse_app_version(min)?;
+    let mut changed = false;
+    let mut found = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        if !found && t.starts_with("min_ctmgr") && t.contains('=') {
+            found = true;
+            let cur = t
+                .split_once('=')
+                .map(|(_, v)| v.trim().trim_matches('"'))
+                .unwrap_or("");
+            if registry::parse_app_version(cur).map_or(true, |c| c < want) {
+                out.push(format!("min_ctmgr = \"{min}\""));
+                changed = true;
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    if !found {
+        // Top-level keys come before the first table.
+        let at = out
+            .iter()
+            .position(|l| l.trim_start().starts_with('['))
+            .unwrap_or(out.len());
+        out.insert(at, format!("min_ctmgr = \"{min}\""));
+        changed = true;
+    }
+    if changed {
+        std::fs::write(&path, out.join("\n") + "\n")?;
+    }
+    Ok(changed)
 }

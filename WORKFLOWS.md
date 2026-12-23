@@ -29,7 +29,7 @@ The life of an item:
 
 ```
 write or adopt  ->  upload  ->  install  ->  use and edit  ->  upload again
-   (yours)         (1.0.0)     (anyone)     (status shows it)    (1.1.0)
+   (yours)           (1)       (anyone)     (status shows it)      (2)
                                                   |
                        copy to the company registry when it has proved itself
 ```
@@ -46,15 +46,15 @@ write or adopt  ->  upload  ->  install  ->  use and edit  ->  upload again
 | upload, publish | the same act: put a new version of an item into a registry (`ctmgr upload`) |
 | share | publish to a registry other people use, or `copy` an item there |
 | scope | where an item is installed: the machine, or a project |
-| selector | `@5` follows major 5, `@5.1` follows 5.1.x, nothing follows the latest |
-| pinned | frozen at one exact version (`@5.1.2`, or `ctmgr pin`); `update` leaves it alone |
+| version | a counter: every upload is the next number, `1`, `2`, `3` |
+| pinned | frozen at one version (`name@3`, or `ctmgr pin`); `update` leaves it alone. Without a pin an item follows the latest |
 | edited | an installed item whose files differ from the version installed |
 
 Commands that take an item (`install`, `show`, `update`, ...) take its name,
 never a path. `upload` and `adopt` also take a folder path.
 
 Names can be short when they are unambiguous: `pr-review`, `team/pr-review` and
-`company:team/pr-review@2` all work. When two registries hold the same item
+`company:team/pr-review@2` (pinned at 2) all work. When two registries hold the same item
 (after a `copy`, say), ctmgr lists both and asks for the long form.
 
 ## Tasks
@@ -186,7 +186,7 @@ everyone working in it, and every agent, sees the same ones.
 cd my-project
 ctmgr install security-reviewer           # personas go into the project by default
 ctmgr install release-notes --project     # skills need --project
-ctmgr install pr-review@2 --project --reason "our review checklist"
+ctmgr install pr-review --project --reason "our review checklist"
 git add -A && git commit -m "Add the context this project uses"
 ```
 
@@ -232,7 +232,7 @@ A new item:
 ctmgr guide                        # the registry's authoring rules
 ctmgr new skill release-notes      # a folder with a SKILL.md to fill in
 # write it, try it, then:
-ctmgr upload ./release-notes       # 1.0.0, in your namespace, in your default registry
+ctmgr upload ./release-notes       # version 1, in your namespace, in your default registry
 ```
 
 An existing one, made by hand in an agent's folder:
@@ -259,7 +259,7 @@ the new one as added. To have it on the whole machine too, `ctmgr install
 Your namespace is the local part of your git email unless the registry is
 configured otherwise; a registry refuses uploads to namespaces you do not own
 (a registry made by `ctmgr init` has an open `team` namespace and one owned by
-you). A first upload is `1.0.0`. `upload` refuses an item whose
+you). A first upload is `1`. `upload` refuses an item whose
 description is still the placeholder `ctmgr new` wrote.
 
 Registry commands differ in one flag: those that publish into a registry
@@ -279,7 +279,7 @@ ctmgr status
 ```
 
 ```
-  machine  skill    company:team/pr-review        2.1.0    edited
+  machine  skill    company:team/pr-review        4        edited
 edited: `ctmgr upload <name>` shares it, `fork` publishes it separately, ...
 ```
 
@@ -299,20 +299,17 @@ Then pick one:
 
 | You want | Run | What happens |
 |---|---|---|
-| everyone to get the improvement | `ctmgr upload pr-review` | a new version in the registry it came from; asks patch/minor/major in a terminal, or pass `--bump` |
+| everyone to get the improvement | `ctmgr upload pr-review -m "what changed"` | the next version in the registry it came from |
 | a different item, because it now serves another purpose | `ctmgr fork pr-review pr-review-strict` | published as a new item that records `derived_from`; you switch to it |
 | the registry's newer version, without losing your edit | `ctmgr merge pr-review` | three-way merge; conflicts are marked in the files |
 | to keep it to yourself | `ctmgr detach pr-review` | the files become yours; ctmgr stops tracking them |
 | to throw the edit away | `ctmgr install pr-review --discard` | the registry version comes back; a copy of yours is kept |
 
-Which bump: `patch` for a fix or a clarification that does not change what the
-item does; `minor` for a new step, rule or capability that keeps what was
-there; `major` when it changes behaviour people rely on, such as removing a
-step or renaming something other items refer to. A major version reaches
-everyone who installed without a selector on their next `update`; those who
-installed with `@1` stay on 1.x. So for a breaking change, say what breaks in
-the `-m` message, and tell people who need time to `ctmgr pin <name>` or
-install `<name>@1` first.
+Versions are a counter: every upload is the next number, and there is no
+patch, minor or major to choose. Say what changed with `-m`; `ctmgr versions`
+shows it. Everyone who has not pinned the item gets the new version on their
+next `update`. When an item would start doing something else, it is a new item
+(`fork`), not a new version.
 
 After `upload`, your installed copy is the new version and `status` shows it
 `current`. This holds with or without `--to`, as long as the target is the
@@ -344,9 +341,9 @@ for a while.
 ```sh
 ctmgr update --dry-run             # what would change
 ctmgr update                       # project items here, then machine items
-ctmgr install pr-review@2          # follow 2.x, never 3.0
+ctmgr install pr-review@2          # install version 2 and stay there
 ctmgr pin pr-review                # freeze at the installed version
-ctmgr pin pr-review 2.0.0          # go back to 2.0.0 and freeze
+ctmgr pin pr-review 2              # go back to 2 and freeze
 ctmgr unpin pr-review
 ctmgr versions pr-review           # every version with its date and message
 ctmgr uninstall pr-review          # remove it (refuses with local edits unless --discard)
@@ -386,7 +383,7 @@ in full (`company:alice/pr-review`) in commands like `show` and `versions`.
 Your installed copy keeps coming from where you installed it; install the
 company's copy instead if you want to follow that line.
 
-Both keep the version number, so `1.4.0` means the same content in both places,
+Both keep the version number, so `4` means the same content in both places,
 and the copy records its origin in `derived_from` by registry id (a private
 registry's URL is never written into a shared one). After a `move`, everyone
 who installed the original, you included, is switched to the new location on
@@ -413,7 +410,7 @@ a repository with the usual layout and the skills and personas that go with it.
 ```sh
 ctmgr suggest "client report" --kind space
 ctmgr space new report-space ./acme-report --var people=alice,bob
-cd acme-report && git add -A && git commit -m "Start from report-space 1.0.0"
+cd acme-report && git add -A && git commit -m "Start from report-space 1"
 ```
 
 `ctmgr show report-space` lists the template's variables, including those of
@@ -463,14 +460,14 @@ content, never changes it.
 
 ## 10. Upgrade a space when its template improves
 
-**When:** `ctmgr status` shows `space ... (1.1.0 available)`.
+**When:** `ctmgr status` shows `space ... (3 available)`.
 
 ```sh
 git status                         # the worktree must be clean
 ctmgr space upgrade
-# have your agent follow .ctmgr/upgrade/1.0.0-to-1.1.0/BRIEF.md (in the project)
+# have your agent follow .ctmgr/upgrade/2-to-3/BRIEF.md (in the project)
 ctmgr space upgrade --done         # or --abort
-git diff && git commit -am "Upgrade to report-space 1.1.0"
+git diff && git commit -am "Upgrade to report-space 3"
 ```
 
 ctmgr does the mechanical part: files the template still owns (its `managed`
@@ -497,9 +494,11 @@ ctmgr space new study-space /tmp/try-it     # try it before telling anyone
 ```
 
 Keep `managed` small: only files the template keeps owning, such as a shared
-process note. Every minor or major version needs `migrations/<version>.md`
-saying what changed and what an existing space must do, because that note is
-what an agent reads during `space upgrade`; `upload` refuses without it.
+process note. When a version changes what existing spaces must do, add
+`migrations/<version>.md` (the version it will get, such as `3.md`) saying
+what changed and what a space must do: that note is what an agent reads during
+`space upgrade`. Without one the brief has only the template diff, and
+`upload` says so.
 
 ## 12. Run a registry
 
@@ -546,7 +545,7 @@ produces at most one note a day, never a question.
 
 | State | Means | Next |
 |---|---|---|
-| `current` | the latest version your selector allows, unedited | nothing |
+| `current` | the latest version (or the pinned one), unedited | nothing |
 | `outdated` | a newer version is available | `ctmgr update` |
 | `edited` | you changed it since installing | use case 5 |
 | `edited-outdated` | you changed it, and the registry moved on | `ctmgr merge`, then upload |

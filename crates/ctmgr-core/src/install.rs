@@ -5,8 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::names::Version;
 use anyhow::{bail, Context, Result};
-use semver::Version;
 use serde::Serialize;
 
 use crate::agents::{self, Agent};

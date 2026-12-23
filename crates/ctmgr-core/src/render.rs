@@ -60,8 +60,8 @@ mod tests {
             SubagentFormat::CodexToml,
             SubagentFormat::CopilotMd,
         ] {
-            let out = subagent(f, &m, "# DSO\n", "acme:energy/dso@1.0.0");
-            assert!(out.contains("energy/dso@1.0.0"), "{out}");
+            let out = subagent(f, &m, "# DSO\n", "acme:energy/dso@3");
+            assert!(out.contains("energy/dso@3"), "{out}");
         }
         let toml_out = subagent(SubagentFormat::CodexToml, &m, "x", "s");
         assert!(toml::from_str::<toml::Table>(&toml_out).is_ok());

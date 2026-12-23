@@ -69,7 +69,18 @@ fn one() -> u32 {
 impl StateFile {
     pub fn load(path: &Path) -> Result<StateFile> {
         match fs::read_to_string(path) {
-            Ok(t) => toml::from_str(&t).with_context(|| format!("parsing {}", path.display())),
+            Ok(t) => {
+                let mut st: StateFile =
+                    toml::from_str(&t).with_context(|| format!("parsing {}", path.display()))?;
+                // Versions written before counters (`1.0.0`) read as `1`.
+                for it in &mut st.items {
+                    it.version = crate::names::canonical(&it.version);
+                    if !it.selector.is_empty() {
+                        it.selector = crate::names::canonical(&it.selector);
+                    }
+                }
+                Ok(st)
+            }
             Err(_) => Ok(StateFile {
                 format: 1,
                 ..StateFile::default()
@@ -167,8 +178,19 @@ impl Project {
     pub fn open(root: &Path) -> Result<Project> {
         let p = root.join("ctmgr.toml");
         let text = fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        let file: ProjectFile =
+        let mut file: ProjectFile =
             toml::from_str(&text).with_context(|| format!("parsing {}", p.display()))?;
+        if let Some(sp) = &mut file.space {
+            sp.version = crate::names::canonical(&sp.version);
+            if !sp.pending.is_empty() {
+                sp.pending = crate::names::canonical(&sp.pending);
+            }
+        }
+        for sel in file.install.values_mut() {
+            if !sel.is_empty() {
+                *sel = crate::names::canonical(sel);
+            }
+        }
         let lock = StateFile::load(&root.join("ctmgr.lock"))?;
         Ok(Project {
             root: root.to_path_buf(),

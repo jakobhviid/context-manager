@@ -10,7 +10,7 @@ wins until SPEC is rewritten to match.
 |---|---|---|
 | **The app** | the `ctmgr` binary | CI, from Conventional Commits |
 | **The registry** | the team's git repository of items | a `format` number in `registry.toml` |
-| **Items** | skills, personas and space templates in the registry | semver git tags, one per upload |
+| **Items** | skills, personas and space templates in the registry | git tags with a counter (`1`, `2`, `3`), one per upload |
 | **Targets** | where items land: the **machine** (user scope) or a **project** | the project's `ctmgr.toml` and `ctmgr.lock` |
 
 A **context space** is a project created from a space template, like a client
@@ -127,7 +127,7 @@ way too, for taking a company item into your own registry to specialise it.
   as moved. Your installed copies switch to the new location, and anyone else who
   installed the original is told on their next `update` and offered the switch.
   The source's history stays in git.
-- The version number is kept, so `1.4.0` means the same content in both places.
+- The version number is kept, so `4` means the same content in both places.
   Provenance records the source by registry id, name and version; a private
   registry's URL is never written into a shared one.
 
@@ -236,7 +236,7 @@ A project is any directory tree with a `ctmgr.toml` at its root (found by
 walking up from the current directory).
 
 ```
-ctmgr.toml        # what the project wants: space template, required items with selectors
+ctmgr.toml        # what the project wants: space template, required items and pins
 ctmgr.lock        # what it got: exact versions, commits, content hashes
 .agents/skills/      # project skills
 .agents/personas/    # project personas
@@ -327,7 +327,7 @@ result on top of 1.4.
 
 ### Following an original
 
-A forked item remembers what it came from (`derived_from = "energy/dso@1.2.0"`).
+A forked item remembers what it came from (`derived_from = "energy/dso@2"`).
 When the original moves on, `status` says so, and `merge` offers the same
 three-way merge from 1.2 to the original's latest into the fork. Improvements to
 the general DSO then keep reaching the project's DSO, without the project's changes going
@@ -400,11 +400,11 @@ run `ctmgr suggest`, then install what fits with the user's approval. A space's
 
 ## Dependencies
 
-Any item may declare `requires`: other items with selectors, using the same
-selectors as `install` (`@5`, `@5.1`, `@5.1.2`).
+Any item may declare `requires`: other items, following their latest version,
+or pinned with `@<version>` as in `install`.
 
 ```toml
-requires = ["acme/pipeline-phase@1", "acme/persona-review@2", "energy/dso", "energy/tso"]
+requires = ["acme/pipeline-phase", "acme/persona-review@2", "energy/dso", "energy/tso"]
 ```
 
 - Requirements install into the same scope as the item that needs them.
@@ -423,7 +423,7 @@ requires = ["acme/pipeline-phase@1", "acme/persona-review@2", "energy/dso", "ene
 name: dso
 description: Distribution System Operator. Reviews from a local-grid, infrastructure-first view.
 metadata:
-  version: 1.2.0
+  version: 3
   domain: energy
   language: en
 ---
@@ -523,7 +523,7 @@ So templates form a small family instead of one per project:
 - A space for understanding a problem is close to the base plus
   provenance and trust levels, and may simply be the base.
 
-`extends = "acme/basic-space@1"` in `SPACE.toml`. Files overlay the base,
+`extends = "acme/basic-space"` in `SPACE.toml`. Files overlay the base,
 `requires` and `managed` are merged. When the base gets a new version, every
 space built on it sees an upgrade.
 
@@ -571,7 +571,7 @@ spaces/acme/basic-space/
   SPACE.toml
   files/                 # the tree written into a new project
   migrations/
-    2.0.0.md             # what changed in this version and what a space must do
+    2.md                 # what changed in version 2 and what a space must do
 ```
 
 `SPACE.toml` holds the name, description, variables to ask for (project name,
@@ -596,7 +596,7 @@ variables, installs the template's `requires` into the new project, and writes
 ```toml
 [space]
 template = "acme/basic-space"
-version = "2.1.0"
+version = "3"
 ```
 
 `ctmgr space adopt <template>` does the same for an existing repository
@@ -632,8 +632,9 @@ agent does it; a human reviews the git diff.
 ctmgr never calls a model itself. Everyone uses their own agent, local or
 cloud, which keeps private data where it already is.
 
-The upload guard for space templates adds one rule: a minor or major version
-must come with `migrations/<version>.md`. A patch may skip it.
+A template version that changes what spaces must do should come with
+`migrations/<version>.md`; `upload` says when one is missing, and the brief
+then has only the template diff for that version.
 
 ## Versions and upgrade paths
 
@@ -641,8 +642,13 @@ must come with `migrations/<version>.md`. A patch may skip it.
 |---|---|---|---|
 | App | semver, CI | Homebrew or `install.sh` | n/a |
 | Registry layout | `format` and `min_ctmgr` in `registry.toml` | `ctmgr check` names what to change | an older app stops and offers the upgrade (see above) |
-| Skill, persona | semver tag | `update`, replaced; selectors and pins respected | n/a |
-| Space template | semver tag | `space upgrade`: managed files replaced, owned files by brief | n/a |
+| Skill, persona | counter tag (`name@3`) | `update`, replaced; pins respected | n/a |
+| Space template | counter tag | `space upgrade`: managed files replaced, owned files by brief | n/a |
+
+Items use a counter, not semver: nothing compiles against a skill, so there is
+no compatibility to signal. An item that would start doing something else is a
+new item (`fork`). The app itself keeps semver, because scripts depend on its
+commands and output.
 | Project files | format stamp in `ctmgr.toml` and `ctmgr.lock` | self-healed on load (CLI guidelines) | an older app refuses: "upgrade ctmgr" |
 
 ## Upgrading the app

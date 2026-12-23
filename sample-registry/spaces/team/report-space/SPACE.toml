@@ -1,9 +1,9 @@
 name = "report-space"
 description = "A context space that ends in a written report, reviewed by personas before delivery"
-version = "1.0.0"
+version = "1"
 category = "space"
-extends = "team/basic-space@1"
-requires = ["team/plain-reader@1"]
+extends = "team/basic-space"
+requires = ["team/plain-reader"]
 
 [[variables]]
 name = "audience"

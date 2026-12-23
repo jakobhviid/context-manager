@@ -3,7 +3,6 @@
 use std::fmt;
 
 use anyhow::{bail, Context, Result};
-use semver::Version;
 
 /// Validate a namespace or item name.
 pub fn validate(kind: &str, s: &str) -> Result<()> {
@@ -23,54 +22,92 @@ pub fn validate(kind: &str, s: &str) -> Result<()> {
     Ok(())
 }
 
-/// Parse a version, accepting a leading `v`.
-pub fn parse_version(s: &str) -> Result<Version> {
-    let t = s.trim().trim_start_matches('v');
-    Version::parse(t).with_context(|| format!("`{s}` is not a version (want MAJOR.MINOR.PATCH)"))
+/// An item version: a counter, `1`, `2`, `3`. Every upload is the next whole
+/// number. Versions published before counters (`1.1.0`) are still read and
+/// sort in place; they print in full, counters print as one number.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Version {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
 }
 
-/// A version selector: none (latest), `5`, `5.1` or `5.1.2`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Selector {
-    pub major: Option<u64>,
-    pub minor: Option<u64>,
-    pub patch: Option<u64>,
+impl Version {
+    pub const fn new(major: u64, minor: u64, patch: u64) -> Version {
+        Version {
+            major,
+            minor,
+            patch,
+        }
+    }
+
+    /// The version a new upload gets after `self`.
+    pub fn next(&self) -> Version {
+        Version::new(self.major + 1, 0, 0)
+    }
+
+    /// Parse `3`, `v3`, or an older `1.1.0` / `1.1`.
+    pub fn parse(s: &str) -> Result<Version> {
+        let t = s.trim().trim_start_matches('v');
+        let bad = || format!("`{s}` is not a version (want a number such as 3)");
+        let parts: Vec<&str> = t.split('.').collect();
+        if t.is_empty() || parts.len() > 3 {
+            bail!(bad());
+        }
+        let num = |i: usize| -> Result<u64> {
+            match parts.get(i) {
+                Some(p) => p.parse().with_context(bad),
+                None => Ok(0),
+            }
+        };
+        Ok(Version::new(num(0)?, num(1)?, num(2)?))
+    }
 }
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.minor == 0 && self.patch == 0 {
+            write!(f, "{}", self.major)
+        } else {
+            write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        }
+    }
+}
+
+/// Parse a version, accepting a leading `v`.
+pub fn parse_version(s: &str) -> Result<Version> {
+    Version::parse(s)
+}
+
+/// A version string in its canonical form (`1.0.0` becomes `1`); other text is
+/// returned as it is.
+pub fn canonical(s: &str) -> String {
+    Version::parse(s).map_or_else(|_| s.to_string(), |v| v.to_string())
+}
+
+/// A version selector: none (the latest), or one exact version (a pin).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Selector(pub Option<Version>);
 
 impl Selector {
     pub fn parse(s: &str) -> Result<Selector> {
-        let t = s.trim().trim_start_matches('v');
+        let t = s.trim();
         if t.is_empty() {
-            return Ok(Selector::default());
+            return Ok(Selector(None));
         }
-        let parts: Vec<&str> = t.split('.').collect();
-        if parts.len() > 3 {
-            bail!("`{s}` is not a version selector (want 5, 5.1 or 5.1.2)");
-        }
-        let num = |p: &str| -> Result<u64> {
-            p.parse()
-                .with_context(|| format!("`{s}` is not a version selector (want 5, 5.1 or 5.1.2)"))
-        };
-        Ok(Selector {
-            major: parts.first().map(|p| num(p)).transpose()?,
-            minor: parts.get(1).map(|p| num(p)).transpose()?,
-            patch: parts.get(2).map(|p| num(p)).transpose()?,
-        })
+        Ok(Selector(Some(Version::parse(t)?)))
     }
 
     pub fn is_latest(&self) -> bool {
-        self.major.is_none()
+        self.0.is_none()
     }
 
     pub fn is_exact(&self) -> bool {
-        self.patch.is_some()
+        self.0.is_some()
     }
 
     pub fn matches(&self, v: &Version) -> bool {
-        self.major.is_none_or(|m| v.major == m)
-            && self.minor.is_none_or(|m| v.minor == m)
-            && self.patch.is_none_or(|m| v.patch == m)
-            && v.pre.is_empty()
+        self.0.as_ref().is_none_or(|x| x == v)
     }
 
     /// The highest version in `versions` this selector accepts.
@@ -81,11 +118,10 @@ impl Selector {
 
 impl fmt::Display for Selector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<String> = [self.major, self.minor, self.patch]
-            .iter()
-            .map_while(|p| p.map(|n| n.to_string()))
-            .collect();
-        write!(f, "{}", parts.join("."))
+        match &self.0 {
+            Some(v) => write!(f, "{v}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -169,15 +205,27 @@ mod tests {
     }
 
     #[test]
-    fn selectors_pick_the_highest_match() {
-        let vs = vec![v("1.0.0"), v("1.2.0"), v("2.0.0"), v("2.1.3")];
-        assert_eq!(Selector::parse("").unwrap().pick(&vs), Some(&v("2.1.3")));
-        assert_eq!(Selector::parse("1").unwrap().pick(&vs), Some(&v("1.2.0")));
+    fn versions_are_counters_and_read_old_ones() {
+        assert_eq!(v("3").to_string(), "3");
+        assert_eq!(v("v3").to_string(), "3");
+        assert_eq!(v("1.0.0").to_string(), "1");
+        assert_eq!(v("1.1.0").to_string(), "1.1.0");
+        assert!(v("1.1.0") < v("2") && v("1") < v("1.1.0"));
+        assert_eq!(v("1.1.0").next(), v("2"));
+        assert!(Version::parse("x").is_err());
+        assert_eq!(canonical("1.0.0"), "1");
+    }
+
+    #[test]
+    fn selectors_are_latest_or_exact() {
+        let vs = vec![v("1"), v("1.1.0"), v("2"), v("3")];
+        assert_eq!(Selector::parse("").unwrap().pick(&vs), Some(&v("3")));
+        assert_eq!(Selector::parse("2").unwrap().pick(&vs), Some(&v("2")));
         assert_eq!(
-            Selector::parse("v2.0").unwrap().pick(&vs),
-            Some(&v("2.0.0"))
+            Selector::parse("1.1.0").unwrap().pick(&vs),
+            Some(&v("1.1.0"))
         );
-        assert_eq!(Selector::parse("3").unwrap().pick(&vs), None);
+        assert_eq!(Selector::parse("4").unwrap().pick(&vs), None);
     }
 
     #[test]
@@ -194,8 +242,12 @@ mod tests {
 
     #[test]
     fn tags_round_trip() {
-        let t = tag("energy/dso", &v("1.2.0"));
-        assert_eq!(t, "energy/dso@1.2.0");
-        assert_eq!(parse_tag(&t), Some(("energy/dso".into(), v("1.2.0"))));
+        let t = tag("energy/dso", &v("2"));
+        assert_eq!(t, "energy/dso@2");
+        assert_eq!(parse_tag(&t), Some(("energy/dso".into(), v("2"))));
+        assert_eq!(
+            parse_tag("energy/dso@1.2.0"),
+            Some(("energy/dso".into(), v("1.2.0")))
+        );
     }
 }

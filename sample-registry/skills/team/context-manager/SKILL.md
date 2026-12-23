@@ -2,7 +2,7 @@
 name: context-manager
 description: Find, install and share skills, personas and space templates with ctmgr. Use when the user asks whether a skill or persona exists for something, wants to install, update or share one, or starts a new project space.
 metadata:
-  version: 1.0.0
+  version: 1
   category: general
   use_when: Someone asks "is there a skill or persona for this", or wants to install, publish, copy or upgrade one.
   not_for: Writing the content of a skill; follow the registry's GUIDE.md for that.
@@ -30,7 +30,8 @@ Ask before installing. Say which registry and scope you will use.
   override it.
 - Project installs are real files, committed with the project. In a fresh
   clone, `ctmgr install` with no arguments restores what the lock lists.
-- `name@5` follows major version 5, `name@5.1.2` pins that version.
+- `name` follows the latest version; `name@3` pins version 3 (`ctmgr pin
+  <name>` pins the installed one). Every upload is the next number.
 
 ## Several registries
 

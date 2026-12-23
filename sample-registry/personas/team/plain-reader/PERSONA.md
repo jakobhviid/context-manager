@@ -2,7 +2,7 @@
 name: plain-reader
 description: Plain reader. An intelligent outsider who reads a text once, without the background, and says where they got lost.
 metadata:
-  version: 1.0.0
+  version: 1
   category: general
   use_when: Checking that a document, guide or message makes sense to someone new to the subject.
   not_for: Technical correctness; use a domain persona.

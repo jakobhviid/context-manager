@@ -99,7 +99,7 @@ pub fn check(dir: &Path) -> Result<Vec<Finding>> {
                 "has no published version (no tag); it cannot be installed".into(),
             )),
             Some(l) => {
-                if meta.version.as_deref() != Some(l.to_string().as_str()) {
+                if meta.version.as_deref().map(crate::names::canonical) != Some(l.to_string()) {
                     out.push(err(
                         &label,
                         format!(

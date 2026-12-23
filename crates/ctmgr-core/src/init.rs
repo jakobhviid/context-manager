@@ -116,7 +116,7 @@ pub fn init(
         )?;
         for it in reg.items()? {
             let meta = item::read_meta(it.kind, &it.dir)?;
-            let v = names::parse_version(meta.version.as_deref().unwrap_or("1.0.0"))?;
+            let v = names::parse_version(meta.version.as_deref().unwrap_or("1"))?;
             let tag = names::tag(&it.full(), &v);
             git::run(dir, &["tag", "-a", "-m", "sample", &tag])?;
             items.push(tag);

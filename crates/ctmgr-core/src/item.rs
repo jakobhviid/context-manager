@@ -308,9 +308,9 @@ mod tests {
             "---\nname: dso\ndescription: Grid operator\n---\n\n# DSO\n\nBody.\n",
         )
         .unwrap();
-        set_metadata(Kind::Persona, &dir, &[("version", "1.2.0")]).unwrap();
+        set_metadata(Kind::Persona, &dir, &[("version", "3")]).unwrap();
         let m = validate(Kind::Persona, &dir).unwrap();
-        assert_eq!(m.version.as_deref(), Some("1.2.0"));
+        assert_eq!(m.version.as_deref(), Some("3"));
         assert_eq!(
             read_body(Kind::Persona, &dir).unwrap(),
             "\n# DSO\n\nBody.\n"

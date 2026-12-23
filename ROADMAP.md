@@ -17,10 +17,9 @@ delete its entry.
   change in a base reaches a space only when the extending template is
   republished, and its own note has to repeat what changed. Recording each
   layer's version in `ctmgr.toml` would let the brief include every layer.
-- **Make major jumps visible in `update`.** Plain installs follow the latest
-  version across majors by design (decided 2026-12-23: pin if you want
-  stability, otherwise it just updates). `update` should mark a major jump
-  and show the publisher's upload message, not just "(was 1.4.0)".
+- **Show what changed in `update`.** `update` prints `pr-review 4 (was 2)`;
+  it could also print the upload messages of the versions in between, so
+  people see what reached them.
 - **Missing space files in `status`.** After `space adopt` without
   `--add-missing`, `status` says everything is current even though template
   files are missing; only `space adopt` reports the distance.
@@ -44,8 +43,8 @@ delete its entry.
 - **Command index in `--llm`.** The guide has a table of contents with line
   ranges; a one-line-per-command index near the top would help agents that
   read only the start (second Haiku run).
-- **Interactive tests.** The `[Y/n]` upgrade question, the bump question in
-  `upload` and the variable questions in `space new` are tested by hand only.
+- **Interactive tests.** The `[Y/n]` upgrade question and the variable
+  questions in `space new` are tested by hand only.
 
 ## Phase 2
 
@@ -61,7 +60,7 @@ delete its entry.
   against an allowed-signers file in the registry.
 - **Should `--overwrite` exist at all?** It is convenient for fixing a typo
   minutes after an upload, and it breaks reproducibility for anyone who froze
-  that version. The alternative is always bumping the patch.
+  that version. The alternative is always publishing the next number.
 - **Agent priority.** Which agents to test first, given the local-model setups
   in use.
 - **A GUI.** Not planned. The CLI plus `--llm` covers the one user who prefers a

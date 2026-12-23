@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::names::Version;
 use anyhow::{bail, Context, Result};
 use globset::{Glob, GlobSetBuilder};
-use semver::Version;
 use serde::Serialize;
 
 use crate::install::{self, Scope};

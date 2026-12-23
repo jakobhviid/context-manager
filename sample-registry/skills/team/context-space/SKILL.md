@@ -2,7 +2,7 @@
 name: context-space
 description: Work inside a context space, a project repository that collects sources, notes and derived context for one piece of work. Use when the repository has sources/, context/ and temp/ folders, or the user asks where material belongs in the space.
 metadata:
-  version: 1.0.0
+  version: 1
   category: space
   use_when: Placing, reading or deriving material inside a context space.
   not_for: Creating a new space; use `ctmgr space new`.

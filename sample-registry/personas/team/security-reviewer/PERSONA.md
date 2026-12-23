@@ -2,7 +2,7 @@
 name: security-reviewer
 description: Security reviewer. Reads work for threats, data exposure and missing safeguards, and asks what happens when things go wrong.
 metadata:
-  version: 1.0.0
+  version: 1
   category: general
   use_when: Reviewing anything that handles credentials, personal data, access or external input.
   not_for: Readability or tone; use plain-reader.

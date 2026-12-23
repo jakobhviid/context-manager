@@ -7,7 +7,8 @@ is `ctmgr`; the installers add `context-manager` as an alias.
 You write a skill, it turns out to be good, and you run `ctmgr upload pr-review`.
 Your colleagues run `ctmgr install pr-review` and get it in whatever agent
 they use. Later they run `ctmgr update`, or pin a version with
-`ctmgr install pr-review@5`.
+`ctmgr install pr-review@5`. Versions are a counter: every upload is the next
+number.
 
 - **Any agent.** Skills follow the [Agent Skills](https://agentskills.io) format
   and install into Claude Code, Codex, OpenCode, Cursor, Copilot, Gemini CLI and
@@ -46,12 +47,12 @@ ctmgr suggest "review a design"   # what fits, for you or your agent
 ctmgr show team/security-reviewer # description, versions, text
 ctmgr install context-manager     # into every agent on this machine
 ctmgr install security-reviewer   # personas go into the current project
-ctmgr install pr-review@5         # stay on 5.x
+ctmgr install pr-review@5         # pin version 5
 ctmgr update                      # bring everything up to date (pins respected)
 
 ctmgr new skill my-skill          # scaffold a skill
-ctmgr upload ./my-skill           # publish it to your namespace as 1.0.0
-ctmgr upload my-skill --bump minor
+ctmgr upload ./my-skill           # publish it to your namespace as version 1
+ctmgr upload my-skill -m "clearer steps"   # after editing: version 2
 
 ctmgr space new report-space ./acme-report   # a new context space from a template
 ```

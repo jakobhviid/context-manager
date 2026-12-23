@@ -7,8 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::names::Version;
 use anyhow::{bail, Context, Result};
-use semver::Version;
+use semver::Version as AppVersion;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, RegistryConfig};
@@ -17,8 +18,14 @@ use crate::names::{self, Reference};
 use crate::{git, paths, ui};
 
 /// The running app's version.
-pub fn app_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
+pub fn app_version() -> AppVersion {
+    AppVersion::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| AppVersion::new(0, 0, 0))
+}
+
+/// Parse a ctmgr version (`min_ctmgr`, `recommended_ctmgr`), accepting a leading `v`.
+pub fn parse_app_version(s: &str) -> Result<AppVersion> {
+    AppVersion::parse(s.trim().trim_start_matches('v'))
+        .with_context(|| format!("`{s}` is not a ctmgr version (want MAJOR.MINOR.PATCH)"))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -93,6 +100,9 @@ pub struct Registry {
     pub dir: PathBuf,
     pub manifest: Manifest,
     tags: BTreeMap<String, Vec<Version>>,
+    /// The tag text of each version, which for versions published before
+    /// counters is `name@1.1.0` rather than `name@1`.
+    tag_names: BTreeMap<(String, Version), String>,
 }
 
 impl Registry {
@@ -156,9 +166,9 @@ impl Registry {
         let manifest: Manifest =
             toml::from_str(&text).with_context(|| format!("parsing {}", mpath.display()))?;
         if let Some(min) = &manifest.min_ctmgr {
-            let need = names::parse_version(min)?;
+            let need = parse_app_version(min)?;
             let have = app_version();
-            if have < need && have != Version::new(0, 0, 0) {
+            if have < need && have != AppVersion::new(0, 0, 0) {
                 return Err(TooOld {
                     registry: name,
                     need: need.to_string(),
@@ -168,10 +178,12 @@ impl Registry {
             }
         }
         let mut tags: BTreeMap<String, Vec<Version>> = BTreeMap::new();
+        let mut tag_names = BTreeMap::new();
         if git::is_repo(&dir) {
             for t in git::run(&dir, &["tag", "--list"])?.lines() {
                 if let Some((full, v)) = names::parse_tag(t.trim()) {
-                    tags.entry(full).or_default().push(v);
+                    tags.entry(full.clone()).or_default().push(v.clone());
+                    tag_names.insert((full, v), t.trim().to_string());
                 }
             }
         }
@@ -185,6 +197,7 @@ impl Registry {
             dir,
             manifest,
             tags,
+            tag_names,
         })
     }
 
@@ -233,19 +246,24 @@ impl Registry {
     }
 
     pub fn latest(&self, full: &str) -> Option<Version> {
-        self.versions(full)
-            .into_iter()
-            .filter(|v| v.pre.is_empty())
-            .max()
+        self.versions(full).into_iter().max()
+    }
+
+    /// The git tag of a published version.
+    pub fn tag_of(&self, full: &str, v: &Version) -> String {
+        self.tag_names
+            .get(&(full.to_string(), v.clone()))
+            .cloned()
+            .unwrap_or_else(|| names::tag(full, v))
     }
 
     pub fn commit_of(&self, full: &str, v: &Version) -> Result<String> {
-        git::run(&self.dir, &["rev-list", "-n", "1", &names::tag(full, v)])
+        git::run(&self.dir, &["rev-list", "-n", "1", &self.tag_of(full, v)])
     }
 
     /// The message and date of a version's tag.
     pub fn tag_info(&self, full: &str, v: &Version) -> (String, String) {
-        let t = format!("refs/tags/{}", names::tag(full, v));
+        let t = format!("refs/tags/{}", self.tag_of(full, v));
         let msg = git::run(
             &self.dir,
             &["for-each-ref", "--format=%(contents:subject)", &t],
@@ -261,14 +279,14 @@ impl Registry {
 
     /// Write the files of `item` at version `v` into `dest` (created, must not exist).
     pub fn extract(&self, item: &ItemRef, v: &Version, dest: &Path) -> Result<()> {
-        let tag = names::tag(&item.full(), v);
+        let tag = self.tag_of(&item.full(), v);
         extract_tree(&self.dir, &tag, &item.tree_path(), dest)
     }
 
     /// The git diff of an item between two versions.
     pub fn diff(&self, item: &ItemRef, from: &Version, to: &Version) -> Result<String> {
-        let a = names::tag(&item.full(), from);
-        let b = names::tag(&item.full(), to);
+        let a = self.tag_of(&item.full(), from);
+        let b = self.tag_of(&item.full(), to);
         git::run(&self.dir, &["diff", &a, &b, "--", &item.tree_path()])
     }
 
@@ -446,10 +464,10 @@ impl Registries {
             .open
             .iter()
             .filter_map(|r| r.manifest.recommended_ctmgr.as_deref())
-            .filter_map(|v| names::parse_version(v).ok())
+            .filter_map(|v| parse_app_version(v).ok())
             .max();
         if let Some(rec) = rec {
-            if have < rec && have != Version::new(0, 0, 0) && daily_note_due() {
+            if have < rec && have != AppVersion::new(0, 0, 0) && daily_note_due() {
                 ui::info(&format!(
                     "ctmgr {rec} is recommended for your registries (this is {have})"
                 ));

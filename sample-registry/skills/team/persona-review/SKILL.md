@@ -2,7 +2,7 @@
 name: persona-review
 description: Run a review of a document or change through one or more installed personas and collect their feedback. Use when the user asks for a persona by name to review, comment on or critique work, such as "have the security reviewer look at section 3".
 metadata:
-  version: 1.0.0
+  version: 1
   category: space
   use_when: Asking one or more personas for feedback on a piece of work.
   not_for: Finding which personas exist; use `ctmgr suggest`.

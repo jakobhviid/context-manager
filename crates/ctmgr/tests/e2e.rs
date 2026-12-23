@@ -139,47 +139,33 @@ fn install_edit_upload_and_update() {
         .assert()
         .code(1)
         .stdout(predicate::str::contains("edited"));
+    // Every upload is the next number. Naming the item's own registry is
+    // still the same line of versions.
     s.ctmgr(&s.home)
-        .args(["upload", "context-manager"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("--bump"));
-    s.ctmgr(&s.home)
-        .args([
-            "upload",
-            "context-manager",
-            "--bump",
-            "minor",
-            "-m",
-            "improve",
-            // Naming the item's own registry is still the same line of versions.
-            "--to",
-            "team",
-        ])
-        .assert()
-        .success();
-    s.ctmgr(&s.home)
-        .arg("status")
+        .args(["upload", "context-manager", "-m", "improve", "--to", "team"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("1.1.0"));
+        .stderr(predicate::str::contains(
+            "team:team/context-manager@2 (was 1)",
+        ));
+    s.ctmgr(&s.home).arg("status").assert().success();
 
     // Pin to the old version, then follow again.
-    // The edit was made through the link, in the stored 1.0.0. Going back must
-    // give the published 1.0.0, not the edited folder.
+    // The edit was made through the link, in the stored version 1. Going back
+    // must give the published 1, not the edited folder.
     s.ctmgr(&s.home)
-        .args(["pin", "context-manager", "1.0.0"])
+        .args(["pin", "context-manager", "1"])
         .assert()
         .success();
     let back = fs::read_to_string(link.join("SKILL.md")).unwrap();
     assert!(
         !back.contains("An improvement."),
-        "pinning 1.0.0 brought back the local edit"
+        "pinning 1 brought back the local edit"
     );
     s.ctmgr(&s.home)
         .args(["status"])
         .assert()
-        .stdout(predicate::str::contains("pinned (1.1.0 available)"));
+        .stdout(predicate::str::contains("pinned (2 available)"));
     s.ctmgr(&s.home)
         .args(["unpin", "context-manager"])
         .assert()
@@ -188,7 +174,43 @@ fn install_edit_upload_and_update() {
     s.ctmgr(&s.home)
         .args(["list", "--installed", "--json"])
         .assert()
-        .stdout(predicate::str::contains("\"version\": \"1.1.0\""));
+        .stdout(predicate::str::contains("\"version\": \"2\""));
+}
+
+#[test]
+fn versions_published_before_counters_still_work() {
+    let s = Sandbox::new();
+    let work = s.registry();
+    // A registry from ctmgr 1.x tagged `name@1.1.0`.
+    s.git(
+        &work,
+        &["tag", "-a", "-m", "old", "team/persona-review@1.1.0"],
+    );
+    s.git(&work, &["push", "-q", "origin", "--tags"]);
+    s.ctmgr(&s.home)
+        .args(["install", "persona-review", "--refresh"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("persona-review@1.1.0"));
+    s.ctmgr(&s.home)
+        .args(["versions", "persona-review"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1.1.0"));
+    let md = s.home.join(".agents/skills/persona-review/SKILL.md");
+    let mut text = fs::read_to_string(&md).unwrap();
+    text.push_str("\nOne more rule.\n");
+    fs::write(&md, text).unwrap();
+    s.ctmgr(&s.home)
+        .args(["upload", "persona-review", "-m", "a rule"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("persona-review@2 (was 1.1.0)"));
+    // ctmgr 1.x cannot read `@2`, so the registry now asks for 2.0.0.
+    s.git(&work, &["pull", "-q"]);
+    assert!(fs::read_to_string(work.join("registry.toml"))
+        .unwrap()
+        .contains("min_ctmgr = \"2.0.0\""));
 }
 
 #[test]
@@ -296,40 +318,37 @@ fn spaces_are_created_and_upgraded_with_a_brief() {
     s.git(&sp, &["add", "-A"]);
     s.git(&sp, &["commit", "-qm", "init"]);
 
-    // A new template version without a migration note is refused.
+    // A template version without a migration note is published with a hint.
     let wf = work.join("spaces/team/report-space/files/report/OUTLINE.md");
+    fs::write(
+        &wf,
+        "# {{project}}\n\nAudience: {{audience}}\n\n1. Summary\n2. Detail\n",
+    )
+    .unwrap();
+    s.ctmgr(&s.root)
+        .args(["upload", "./work/spaces/team/report-space"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no migrations/2.md"));
+    // The next one has a note.
     fs::write(
         &wf,
         "# {{project}}\n\nAudience: {{audience}}\n\n1. Summary\n",
     )
     .unwrap();
-    s.ctmgr(&s.root)
-        .args([
-            "upload",
-            "./work/spaces/team/report-space",
-            "--bump",
-            "minor",
-        ])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("migrations/1.1.0.md"));
     fs::write(
-        work.join("spaces/team/report-space/migrations/1.1.0.md"),
-        "# 1.1.0\n\nShorter outline.\n",
+        work.join("spaces/team/report-space/migrations/3.md"),
+        "# 3\n\nShorter outline.\n",
     )
     .unwrap();
     s.ctmgr(&s.root)
-        .args([
-            "upload",
-            "./work/spaces/team/report-space",
-            "--bump",
-            "minor",
-        ])
+        .args(["upload", "./work/spaces/team/report-space"])
         .assert()
-        .success();
+        .success()
+        .stderr(predicate::str::contains("report-space@3"));
 
     s.ctmgr(&sp).args(["space", "upgrade"]).assert().success();
-    let brief = fs::read_to_string(sp.join(".ctmgr/upgrade/1.0.0-to-1.1.0/BRIEF.md")).unwrap();
+    let brief = fs::read_to_string(sp.join(".ctmgr/upgrade/1-to-3/BRIEF.md")).unwrap();
     assert!(brief.contains("Shorter outline."));
     s.ctmgr(&sp).arg("status").assert().code(1);
     s.ctmgr(&sp)
@@ -339,7 +358,7 @@ fn spaces_are_created_and_upgraded_with_a_brief() {
     s.ctmgr(&sp)
         .args(["space", "status", "--json"])
         .assert()
-        .stdout(predicate::str::contains("\"version\": \"1.1.0\""));
+        .stdout(predicate::str::contains("\"version\": \"3\""));
 }
 
 #[test]
@@ -391,7 +410,7 @@ fn several_registries_need_a_target_and_items_can_be_copied() {
         .args(["upload", "./draft", "--to", "mine"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("mine:alice/draft@1.0.0"));
+        .stderr(predicate::str::contains("mine:alice/draft@1"));
     s.ctmgr(&s.root)
         .args(["copy", "mine:alice/draft", "team"])
         .assert()

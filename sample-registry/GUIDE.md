@@ -25,8 +25,17 @@ How we write items in this registry. Edit this file to fit the team.
 - `files/` is what a new space starts with. Keep it small.
 - List in `managed` only files the template keeps owning, such as shared tools.
   Everything else belongs to the project after creation.
-- Every minor or major version needs `migrations/<version>.md`: what changed,
-  and what an existing space must do. An LLM reads it during `ctmgr space upgrade`.
+- When a new version changes what existing spaces must do, add
+  `migrations/<version>.md` (the version it will get, such as `3.md`): what
+  changed and what a space must do. An LLM reads it during
+  `ctmgr space upgrade`.
+
+## Versions
+
+- Every upload is the next version: 1, 2, 3. There is no patch, minor or
+  major; say what changed with `-m`.
+- When an item would start doing something else, make it a new item
+  (`ctmgr fork`) instead of a new version.
 
 ## Namespaces
 

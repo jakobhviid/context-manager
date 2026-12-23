@@ -18,7 +18,7 @@ use ctmgr_core::item::{self, Kind};
 use ctmgr_core::names::{self, Reference};
 use ctmgr_core::registry::{Refresh, Registries, TooOld};
 use ctmgr_core::state::Project;
-use ctmgr_core::upload::{self, Bump, NeedsVersion, Request};
+use ctmgr_core::upload::{self, Request};
 use ctmgr_core::{
     agentsmd, check, config, edits, git, init, paths, search, setup, space, status, ui,
 };
@@ -187,7 +187,7 @@ enum Cmd {
     Versions { item: String },
     /// Install items. In a project, with no arguments, installs what ctmgr.lock lists.
     ///
-    /// `name@5` follows major 5; `name@5.1.2` pins that version.
+    /// `name` follows the latest version; `name@3` pins version 3.
     Install {
         items: Vec<String>,
         #[command(flatten)]
@@ -270,16 +270,10 @@ enum Cmd {
         /// The kind, when it cannot be told from the folder.
         #[arg(long)]
         kind: Option<String>,
-        /// How to number a changed item: patch, minor or major.
+        /// Replace the latest version instead of adding the next one.
         #[arg(long)]
-        bump: Option<String>,
-        /// An exact version.
-        #[arg(long, conflicts_with = "bump")]
-        version: Option<String>,
-        /// Replace the latest version instead of adding one.
-        #[arg(long, conflicts_with_all = ["bump", "version"])]
         overwrite: bool,
-        /// The commit and tag message.
+        /// What changed: the commit and tag message, shown by `ctmgr versions`.
         #[arg(short, long)]
         message: Option<String>,
         /// Publish under another name.
@@ -435,7 +429,7 @@ enum SpaceCmd {
     Status,
     /// Upgrade to a newer template version, writing a brief for an agent.
     Upgrade {
-        /// Target version (default: the latest within the major version).
+        /// Target version (default: the latest).
         #[arg(long)]
         to: Option<String>,
         /// Finish the pending upgrade.
@@ -703,8 +697,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
             to,
             namespace,
             kind,
-            bump,
-            version,
             overwrite,
             message,
             rename,
@@ -714,8 +706,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 to,
                 namespace,
                 kind: kind.as_deref().map(Kind::parse).transpose()?,
-                bump: bump.as_deref().map(Bump::parse).transpose()?,
-                version,
+                version: None,
                 overwrite,
                 message,
                 derived_from: None,
@@ -1189,7 +1180,7 @@ fn cmd_check(ctx: &Ctx, dir: Option<PathBuf>) -> Result<ExitCode> {
 
 // ----- finding things -----
 
-/// Full name -> where it is installed ("project 1.1.0", "machine 1.2.0").
+/// Full name -> where it is installed ("project 3", "machine 4").
 fn installed_map(cwd: &Path) -> BTreeMap<String, Vec<String>> {
     let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut scopes = vec![Scope::Machine];
@@ -2070,54 +2061,11 @@ fn print_report(ctx: &Ctx, r: &upload::Report) -> Result<()> {
     Ok(())
 }
 
-fn cmd_upload(ctx: &Ctx, mut req: Request) -> Result<ExitCode> {
+fn cmd_upload(ctx: &Ctx, req: Request) -> Result<ExitCode> {
     let mut regs = ctx.regs()?;
-    loop {
-        let e = match upload::upload(&mut regs, &req, &ctx.cwd) {
-            Ok(r) => {
-                print_report(ctx, &r)?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            Err(e) => e,
-        };
-        let Some(nv) = e.downcast_ref::<NeedsVersion>() else {
-            return Err(e);
-        };
-        if !interactive(ctx.json) {
-            return Err(e);
-        }
-        let choices = [
-            "patch (a fix)",
-            "minor (new, compatible)",
-            "major (breaking)",
-            "overwrite the latest",
-            "cancel",
-        ];
-        let i = dialoguer::Select::new()
-            .with_prompt(format!(
-                "`{}` differs from {} in the registry. Publish as",
-                nv.name, nv.latest
-            ))
-            .items(&choices)
-            .default(0)
-            .interact()?;
-        match i {
-            0 => req.bump = Some(Bump::Patch),
-            1 => req.bump = Some(Bump::Minor),
-            2 => req.bump = Some(Bump::Major),
-            3 => req.overwrite = true,
-            _ => bail!("cancelled"),
-        }
-        if req.message.is_none() {
-            let m: String = dialoguer::Input::new()
-                .with_prompt("What changed?")
-                .allow_empty(true)
-                .interact_text()?;
-            if !m.trim().is_empty() {
-                req.message = Some(m);
-            }
-        }
-    }
+    let r = upload::upload(&mut regs, &req, &ctx.cwd)?;
+    print_report(ctx, &r)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_fork(
