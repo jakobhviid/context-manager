@@ -5,11 +5,11 @@ delete its entry.
 
 ## Before the first release
 
-- **Publish.** The GitHub repository, a first tagged release through
-  `release.yml`, the formula in the tap, and `install.sh` tried on a clean
-  machine.
-- **Dogfood.** A real registry made with `ctmgr init`, used on two machines, with
-  the team's existing spaces (a client report, a standards corpus, a
+- **Homebrew tap.** The repository has no `TAP_DEPLOY_KEY` secret yet, so
+  releases skip the formula update and `brew install jakobhviid/tap/ctmgr`
+  does not work. `install.sh` does.
+- **Dogfood.** A real registry made with `ctmgr init` exists; still to do: use it
+  on a second machine, and adopt the team's existing spaces (a client report, a standards corpus, a
   problem-understanding space, a persona library) adopted, and the template
   family producing spaces of their shape.
 
