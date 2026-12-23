@@ -3,15 +3,15 @@
 What is not built yet. Nothing shipped stays in this file: when something lands,
 delete its entry.
 
-## Before the first release
+## Before the team uses it
 
 - **Homebrew tap.** The repository has no `TAP_DEPLOY_KEY` secret yet, so
   releases skip the formula update and `brew install jakobhviid/tap/ctmgr`
   does not work. `install.sh` does.
-- **Dogfood.** A real registry made with `ctmgr init` exists; still to do: use it
-  on a second machine, and adopt the team's existing spaces (a client report, a standards corpus, a
-  problem-understanding space, a persona library) adopted, and the template
-  family producing spaces of their shape.
+- **Dogfood.** A real registry made with `ctmgr init` exists. Still to do: use
+  it on a second machine, adopt the team's existing spaces (a client report, a
+  standards corpus, a problem-understanding space, a persona library), and have
+  the template family produce spaces of their shape.
 
 ## Gaps in what exists
 
