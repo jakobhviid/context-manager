@@ -670,7 +670,7 @@ releases the team has not adopted. The team decides when to nudge, by setting
 
 - In a terminal it asks `ctmgr 1.2.0 is too old for this registry (needs
   1.3.0). Upgrade now? [Y/n]`. Enter or yes runs the upgrade for the way it was
-  installed (`brew upgrade ctmgr`, or the install script) and then re-runs the
+  installed (`brew upgrade context-manager`, or the install script) and then re-runs the
   original command.
 - With `--json` or outside a terminal it never asks; it fails with the upgrade
   command.
@@ -680,7 +680,7 @@ releases the team has not adopted. The team decides when to nudge, by setting
   worked.
 
 **Older than recommended:** one line on stderr, at most once a day, only in a
-terminal: `ctmgr 1.5.0 is recommended for this registry: brew upgrade ctmgr`.
+terminal: `ctmgr 1.5.0 is recommended for this registry: brew upgrade context-manager`.
 Never a question and never an automatic upgrade, because Homebrew's upgrade
 runs `brew update` first and can take a minute, which is too much to spend
 uninvited in the middle of other work.

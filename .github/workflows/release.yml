@@ -179,7 +179,7 @@ jobs:
 
           # make_bottle <binary-tarball-in-art> <homebrew-tag> -> prints sha256
           make_bottle() {
-            keg="ctmgr/${VERSION}"
+            keg="context-manager/${VERSION}"
             root="stage-$2"
             rm -rf "$root"
             mkdir -p "$root/$keg/bin" \
@@ -193,8 +193,8 @@ jobs:
             cp "$tmp/_ctmgr"     "$root/$keg/share/zsh/site-functions/_ctmgr"
             cp "$tmp/ctmgr.bash" "$root/$keg/share/bash-completion/completions/ctmgr"
             cp "$tmp/ctmgr.fish" "$root/$keg/share/fish/vendor_completions.d/ctmgr.fish"
-            ( cd "$root" && tar czf "../art/ctmgr-${VERSION}.$2.bottle.tar.gz" ctmgr )
-            sha256sum "art/ctmgr-${VERSION}.$2.bottle.tar.gz" | awk '{print $1}'
+            ( cd "$root" && tar czf "../art/context-manager-${VERSION}.$2.bottle.tar.gz" context-manager )
+            sha256sum "art/context-manager-${VERSION}.$2.bottle.tar.gz" | awk '{print $1}'
           }
 
           ARM_TAG=$(cat art/aarch64-apple-darwin.bottletag)
@@ -232,16 +232,16 @@ jobs:
             -e "s/@ARM_SHA@/$(sha aarch64-unknown-linux-musl)/g" \
             -e "s/@MAC_X86_SHA@/$(sha x86_64-apple-darwin)/g" \
             -e "s/@MAC_ARM_SHA@/$(sha aarch64-apple-darwin)/g" \
-            ci/ctmgr.rb.tmpl > /tmp/ctmgr.rb
+            ci/context-manager.rb.tmpl > /tmp/context-manager.rb
           git clone git@github.com:jakobhviid/homebrew-tap tap
           mkdir -p tap/Formula
-          cp /tmp/ctmgr.rb tap/Formula/ctmgr.rb
+          cp /tmp/context-manager.rb tap/Formula/context-manager.rb
           cd tap
           git config user.name "tap-bot"
           git config user.email "tap-bot@users.noreply.github.com"
-          git add Formula/ctmgr.rb
-          git commit -m "ctmgr ${VERSION}" || { echo "no formula change"; exit 0; }
+          git add Formula/context-manager.rb
+          git commit -m "context-manager ${VERSION}" || { echo "no formula change"; exit 0; }
           # To a candidate branch, not main: the tap's gate installs and tests the
           # formula on every platform it claims and lands it only if it passes,
           # opening an issue there if not. Force: the branch holds one candidate.
-          git push --force origin "HEAD:refs/heads/auto/formula-ctmgr"
+          git push --force origin "HEAD:refs/heads/auto/formula-context-manager"

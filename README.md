@@ -33,7 +33,7 @@ spaces, scopes, upgrades), [SPEC.md](SPEC.md) details the formats, and
 ## Install
 
 ```sh
-brew install jakobhviid/tap/ctmgr
+brew install jakobhviid/tap/context-manager
 # or, without Homebrew:
 curl -fsSL https://raw.githubusercontent.com/jakobhviid/context-manager/main/install.sh | sh
 ```

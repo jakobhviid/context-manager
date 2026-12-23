@@ -520,7 +520,7 @@ fn upgrade_command() -> (String, Vec<String>) {
         .unwrap_or_default();
     let s = exe.to_string_lossy();
     if s.contains("/Cellar/") || s.contains("linuxbrew") || s.contains("/homebrew/") {
-        ("brew".into(), vec!["upgrade".into(), "ctmgr".into()])
+        ("brew".into(), vec!["upgrade".into(), "context-manager".into()])
     } else {
         (
             "sh".into(),
@@ -536,7 +536,7 @@ fn upgrade_command() -> (String, Vec<String>) {
 fn too_old(old: &TooOld, json: bool) -> ExitCode {
     let (prog, args) = upgrade_command();
     let shown = if prog == "brew" {
-        "brew upgrade ctmgr".to_string()
+        "brew upgrade context-manager".to_string()
     } else {
         args[1].clone()
     };

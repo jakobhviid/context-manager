@@ -1,4 +1,4 @@
-class Ctmgr < Formula
+class ContextManager < Formula
   desc "Share agent skills, personas and context space templates through git registries"
   homepage "https://github.com/jakobhviid/context-manager"
   version "@VERSION@"
@@ -40,7 +40,7 @@ class Ctmgr < Formula
   def install
     bin.install "ctmgr"
     bin.install_symlink "ctmgr" => "context-manager"
-    generate_completions_from_executable(bin/"ctmgr", "completions")
+    generate_completions_from_executable(bin/"ctmgr", "completions", base_name: "ctmgr")
     (man1/"ctmgr.1").write Utils.safe_popen_read(bin/"ctmgr", "--man")
   end
 
