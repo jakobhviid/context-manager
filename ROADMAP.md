@@ -5,9 +5,6 @@ delete its entry.
 
 ## Before the team uses it
 
-- **Homebrew tap.** The repository has no `TAP_DEPLOY_KEY` secret yet, so
-  releases skip the formula update and `brew install jakobhviid/tap/ctmgr`
-  does not work. `install.sh` does.
 - **Dogfood.** A real registry made with `ctmgr init` exists. Still to do: use
   it on a second machine, adopt the team's existing spaces (a client report, a
   standards corpus, a problem-understanding space, a persona library), and have
