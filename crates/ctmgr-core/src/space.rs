@@ -636,8 +636,9 @@ fn brief_text(
          - Never change anything under `sources/`.\n\
          - Ask the person before deleting or moving any file that holds their content.\n\
          - Keep the project's own content; apply the template's changes around it.\n\
+         - When a change depends on something the files do not tell you, ask the person.\n\
          - `AGENTS.md` is the one instruction file; `CLAUDE.md` stays a symlink to it.\n\
-         - When done, run `ctmgr space upgrade --done` and let the person review the git diff.\n\n\
+         - When done, run `ctmgr space upgrade --done` (it removes `.ctmgr/upgrade/`) and let the person review the git diff.\n\n\
          ## What changed, by version\n{}\n\
          ## Material\n\n\
          - `template.diff`: the template's own diff between the two versions.\n\

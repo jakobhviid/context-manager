@@ -520,7 +520,10 @@ fn upgrade_command() -> (String, Vec<String>) {
         .unwrap_or_default();
     let s = exe.to_string_lossy();
     if s.contains("/Cellar/") || s.contains("linuxbrew") || s.contains("/homebrew/") {
-        ("brew".into(), vec!["upgrade".into(), "context-manager".into()])
+        (
+            "brew".into(),
+            vec!["upgrade".into(), "context-manager".into()],
+        )
     } else {
         (
             "sh".into(),
@@ -1308,6 +1311,9 @@ struct Described {
     body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     space: Option<item::SpaceManifest>,
+    /// A space template's variables, including those of the templates it extends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    variables: Vec<item::Variable>,
 }
 
 /// A manifest's fields without its short name (`Described.name` is the full name).
@@ -1373,14 +1379,24 @@ fn describe(regs: &mut Registries, s: &str, body: bool) -> Result<Described> {
         None
     };
     let _ = std::fs::remove_dir_all(&tmp);
+    let reg_name = reg.name.clone();
+    let variables = match (&space, &picked) {
+        (Some(_), Some(v)) => {
+            let r = Reference::parse(&format!("{reg_name}:{}", it.full()))?;
+            space::resolve(regs, &r, Some(v))?.variables()
+        }
+        (Some(sp), None) => sp.variables.clone(),
+        _ => Vec::new(),
+    };
     Ok(Described {
-        registry: reg.name.clone(),
+        registry: reg_name,
         name: it.full(),
         kind: it.kind,
         meta: meta.into(),
         versions,
         body: b,
         space,
+        variables,
     })
 }
 
@@ -1423,15 +1439,25 @@ fn cmd_show(ctx: &Ctx, s: &str) -> Result<ExitCode> {
         if !sp.requires.is_empty() {
             println!("requires: {}", sp.requires.join(", "));
         }
-        for v in &sp.variables {
-            println!(
-                "variable: {}{}",
-                v.name,
-                v.prompt
-                    .as_deref()
-                    .map(|p| format!(" ({p})"))
-                    .unwrap_or_default()
-            );
+        let _ = sp;
+        for v in &d.variables {
+            let prompt = v
+                .prompt
+                .as_deref()
+                .map(|p| format!(" ({p})"))
+                .unwrap_or_default();
+            let default = match &v.default {
+                Some(d) if d.is_empty() => " [default: empty]".to_string(),
+                Some(d) => format!(" [default: {d}]"),
+                None if v.name == "project" => " [default: the new folder's name]".to_string(),
+                None => " [required]".to_string(),
+            };
+            let list = if v.list {
+                " [comma-separated list]"
+            } else {
+                ""
+            };
+            println!("variable: {}{prompt}{default}{list}", v.name);
         }
     }
     if let Some(b) = &d.body {
@@ -1497,12 +1523,21 @@ fn cmd_list(
         #[derive(Serialize)]
         struct Row {
             scope: &'static str,
+            registry: String,
             kind: Kind,
             name: String,
             version: String,
             pinned: bool,
             path: String,
         }
+        let cfg = config::load()?;
+        let reg_name = |id: &str| {
+            cfg.registries
+                .iter()
+                .find(|r| r.id.as_deref() == Some(id))
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
         let mut rows = Vec::new();
         for scope in lookup_scopes(ctx, ScopeArgs::default())? {
             for it in install::load_state(&scope)?.items {
@@ -1511,6 +1546,7 @@ fn cmd_list(
                 }
                 rows.push(Row {
                     scope: scope.label(),
+                    registry: reg_name(&it.registry),
                     kind: it.kind,
                     name: it.name,
                     version: it.version,
@@ -1529,7 +1565,7 @@ fn cmd_list(
                     "{:8} {:8} {:32} {}{}",
                     r.scope,
                     r.kind.to_string(),
-                    r.name,
+                    format!("{}:{}", r.registry, r.name),
                     r.version,
                     if r.pinned { " (pinned)" } else { "" }
                 );
@@ -1624,6 +1660,7 @@ fn print_outcomes(ctx: &Ctx, out: &[install::Outcome]) -> Result<()> {
         let prev = o
             .previous
             .as_deref()
+            .filter(|p| *p != o.version)
             .map(|p| format!(" (was {p})"))
             .unwrap_or_default();
         ui::ok(&format!(
@@ -1659,6 +1696,9 @@ fn cmd_install(
         let root = Project::find(&ctx.cwd).context(
             "nothing to install: name an item, or run this in a project with a ctmgr.lock",
         )?;
+        if ensure_project_registries(ctx, &root)? {
+            regs = ctx.regs()?;
+        }
         let out = install::restore(&mut regs, &root)?;
         if out.is_empty() && !ctx.json {
             ui::ok("the project already has everything its lock lists");
@@ -1681,6 +1721,54 @@ fn cmd_install(
     }
     print_outcomes(ctx, &out)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// A project names the registries it uses (`[registries]` in ctmgr.toml). Offer
+/// to add the ones this machine lacks, so a colleague's first `ctmgr install`
+/// in a fresh clone works. Returns whether any were added.
+fn ensure_project_registries(ctx: &Ctx, root: &Path) -> Result<bool> {
+    let p = Project::open(root)?;
+    let mut added = false;
+    for (id, url) in &p.file.registries {
+        let cfg = config::load()?;
+        if cfg
+            .registries
+            .iter()
+            .any(|r| r.id.as_deref() == Some(id.as_str()) || &r.url == url)
+        {
+            continue;
+        }
+        let mut name = setup::name_for(url);
+        while cfg.registries.iter().any(|r| r.name == name) {
+            name.push_str("-2");
+        }
+        let cmd = format!("ctmgr registry add {name} {url}");
+        if !interactive(ctx.json) {
+            bail!("this project uses the registry at {url}, which is not configured here; add it with `{cmd}`");
+        }
+        let yes = dialoguer::Confirm::new()
+            .with_prompt(format!(
+                "This project uses the registry at {url}. Add it here as `{name}`?"
+            ))
+            .default(true)
+            .interact()?;
+        if !yes {
+            bail!("the project's items come from {url}; add it with `{cmd}` to install them");
+        }
+        config::add_registry(&config::RegistryConfig {
+            name: name.clone(),
+            url: url.clone(),
+            namespace: None,
+            id: None,
+        })?;
+        open_new_registry(ctx, &name, url)?;
+        if cfg.registries.is_empty() {
+            config::set("default_registry", Some(&name))?;
+        }
+        ui::ok(&format!("added registry `{name}`"));
+        added = true;
+    }
+    Ok(added)
 }
 
 fn cmd_uninstall(
@@ -1926,6 +2014,9 @@ fn cmd_status(ctx: &Ctx, s: ScopeArgs) -> Result<ExitCode> {
             sp.template,
             sp.version
         );
+        if !latest.is_empty() && sp.pending.is_none() {
+            ui::info("a newer template version: commit your work, then `ctmgr space upgrade`");
+        }
         if let Some(p) = &sp.pending {
             ui::alert(&format!("upgrade to {p} pending: follow the brief in .ctmgr/upgrade/, then `ctmgr space upgrade --done`"));
         }
@@ -2332,6 +2423,7 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
             let chain = space::resolve(&mut regs, &r, None)?;
             let dest = ctx.cwd.join(&dir);
             let mut vars = parse_vars(&vars)?;
+            let given: Vec<String> = vars.keys().cloned().collect();
             if !vars.contains_key("project") {
                 if let Some(n) = dest.file_name() {
                     vars.insert("project".into(), vec![n.to_string_lossy().into_owned()]);
@@ -2340,6 +2432,21 @@ fn cmd_space(ctx: &Ctx, action: SpaceCmd) -> Result<ExitCode> {
             ask_vars(ctx, &chain, &mut vars)?;
             let vars = space::complete_vars(&chain, &vars)?;
             let c = space::create(&mut regs, &chain, &vars, &dest)?;
+            if !ctx.json {
+                for (k, v) in &vars {
+                    let from = if given.contains(k) || interactive(false) {
+                        ""
+                    } else {
+                        " (template default)"
+                    };
+                    let from = if k == "project" && !given.contains(k) {
+                        " (folder name)"
+                    } else {
+                        from
+                    };
+                    ui::info(&format!("  {k} = {}{from}", v.join(", ")));
+                }
+            }
             if ctx.json {
                 ctx.print(&c)?;
             } else {
@@ -2491,37 +2598,56 @@ fn render_commands(out: &mut String, cmd: &clap::Command, prefix: &str) {
     }
 }
 
-/// The `--llm` guide: the command reference generated from the one clap
-/// definition, followed by the design docs embedded at build time.
+/// The `--llm` guide: a short orientation with a table of contents, then the
+/// workflows, the command reference generated from the one clap definition, and
+/// the design docs, all embedded at build time so they match this binary.
 fn llm_guide() -> String {
-    let mut out = String::new();
-    out.push_str("# ctmgr LLM guide\n\n");
-    out.push_str(
-        "The full machine-readable reference: the command surface (generated from the CLI, \
-         so it always matches this binary) followed by the design docs, embedded at build time.\n\n\
-         Before acting for a user: run `ctmgr suggest \"<task>\" --json` to find items, and ask \
-         before installing. With several registries, never guess where a write goes: pass --to, \
-         or ask. Every write reports its target registry; tell the user.\n\n",
-    );
     let mut command = Cli::command();
     command.build();
-    out.push_str("===== COMMANDS =====\n\n");
-    out.push_str(&command.render_long_help().to_string());
-    render_commands(&mut out, &command, "ctmgr");
+    let mut commands = command.render_long_help().to_string();
+    render_commands(&mut commands, &command, "ctmgr");
 
-    let sections: &[(&str, &str)] = &[
-        ("README", include_str!("../../../README.md")),
-        ("WORKFLOWS", include_str!("../../../WORKFLOWS.md")),
-        ("SPEC", include_str!("../../../SPEC.md")),
-        ("ARCHITECTURE", include_str!("../../../ARCHITECTURE.md")),
-        ("PRINCIPLES", include_str!("../../../PRINCIPLES.md")),
-        ("ROADMAP", include_str!("../../../ROADMAP.md")),
+    let parts: Vec<(&str, &str, String)> = vec![
+        ("README", "what ctmgr is, install, a quick look", include_str!("../../../README.md").to_string()),
+        (
+            "WORKFLOWS",
+            "START HERE: the model, rules for agents, use cases with commands, status and scope tables",
+            include_str!("../../../WORKFLOWS.md").to_string(),
+        ),
+        ("COMMANDS", "every command and flag (the --help of each)", commands),
+        ("SPEC", "file formats: names, registry.toml, manifests, config, ctmgr.toml and the lock", include_str!("../../../SPEC.md").to_string()),
+        ("ARCHITECTURE", "why it works this way: the design and its trade-offs", include_str!("../../../ARCHITECTURE.md").to_string()),
+        ("PRINCIPLES", "rules the code follows", include_str!("../../../PRINCIPLES.md").to_string()),
+        ("ROADMAP", "what is not built yet", include_str!("../../../ROADMAP.md").to_string()),
     ];
-    for (name, body) in sections {
-        out.push_str(&format!("\n\n===== {name} =====\n\n"));
-        out.push_str(body);
+
+    let intro = "# ctmgr LLM guide\n\n\
+        ctmgr (Context Manager) shares agent skills, personas and space templates through \
+        git registries, and installs them for this machine or into a project.\n\n\
+        Rules when acting for a user (WORKFLOWS, \"Who drives it\", has all of them):\n\
+        - Use --json. Find items with `ctmgr suggest \"<task>\" --json`; propose, and ask before any write.\n\
+        - With several registries, never guess where a write goes: pass --to the one the user named, or ask.\n\
+        - Report the registry and version every write prints.\n\
+        - `ctmgr status` is the hub: run it, read it, run what it names.\n\n\
+        Parts (read WORKFLOWS first; the line numbers are for `sed -n 'A,Bp'`):\n";
+    // The table of contents needs line numbers, which depend on its own length:
+    // it has one line per part, so the header's length is known before the numbers.
+    let header_lines = intro.lines().count() + parts.len() + 1;
+    let mut toc = String::new();
+    let mut line = header_lines + 1;
+    let mut body = String::new();
+    for (name, about, text) in &parts {
+        let block = format!("\n===== {name} =====\n\n{}\n", text.trim_end());
+        let n = block.lines().count();
+        toc.push_str(&format!(
+            "- {name} (lines {}-{}): {about}\n",
+            line + 1,
+            line + n - 1
+        ));
+        line += n;
+        body.push_str(&block);
     }
-    out
+    format!("{intro}{toc}\n{body}")
 }
 
 #[cfg(test)]

@@ -213,14 +213,19 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
         },
         _ => regs.target(req.to.as_deref(), project_rule.as_deref())?,
     };
+    // Publishing an installed item back to the registry it came from, under its
+    // own name, is a new version of the same item, whether or not `--to` named
+    // that registry: it continues from the installed version and refreshes it.
+    let same_line = match &src.installed {
+        Some((_, it)) => req.rename.is_none() && regs.get(ri)?.id() == it.registry,
+        None => false,
+    };
     let reg = regs.get(ri)?;
     let name = req.rename.clone().unwrap_or_else(|| src.name.clone());
     names::validate("name", &name)?;
     let namespace = match (&req.namespace, &src.installed) {
         (Some(ns), _) => ns.clone(),
-        (None, Some((_, it))) if req.to.is_none() && req.rename.is_none() => {
-            names::split_full(&it.name)?.0
-        }
+        (None, Some((_, it))) if same_line => names::split_full(&it.name)?.0,
         _ => match checkout_namespace(&src.dir, src.kind)
             .filter(|_| req.rename.is_none())
             .or_else(|| reg.namespace.clone())
@@ -238,7 +243,7 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
     let base = src
         .installed
         .as_ref()
-        .filter(|_| req.to.is_none() && req.rename.is_none())
+        .filter(|_| same_line)
         .map(|(_, it)| it.version.clone());
 
     let mut attempt = 0;
@@ -415,7 +420,7 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
                     reg.dir.clone(),
                 )?;
                 if let Some((scope, it)) = &src.installed {
-                    if req.to.is_none() && req.rename.is_none() {
+                    if same_line {
                         refresh_installed(reg, &item, &version, scope, it, &agent_setting)?;
                     }
                 }

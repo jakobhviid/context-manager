@@ -30,6 +30,14 @@ delete its entry.
   itself; taking changes from the item a fork was derived from is not built.
 - **Single-file personas.** `upload ./agents/dso.md --kind persona` (a persona
   written as a subagent file) should wrap the file into a persona folder.
+- **Project upload rule from the CLI.** `[upload] registry` in `ctmgr.toml`
+  takes a registry id that only `registry list --json` shows; a command
+  (`ctmgr upload --set-default <name>` or similar) should write it.
+- **Brief anchors.** Migration notes say what changed, not where in the
+  project's files to put it; a template author can add that only as prose.
+- **Command index in `--llm`.** The guide has a table of contents with line
+  ranges; a one-line-per-command index near the top would help agents that
+  read only the start (second Haiku run).
 - **Interactive tests.** The `[Y/n]` upgrade question, the bump question in
   `upload` and the variable questions in `space new` are tested by hand only.
 

@@ -41,6 +41,9 @@ company's. Never guess where something goes:
   (`[upload] registry` in `ctmgr.toml`), else the default registry.
 - If there are several registries and none of those apply, ctmgr refuses. Ask
   the user which registry to use.
+- The default is often the company registry. When the user wants to keep
+  something to themselves, pass `--to` their own registry (`ctmgr registry list`
+  shows them; `*` marks the default).
 - Every write prints where it went. Report that back.
 
 Building in a private registry and later sharing what worked is the intended
@@ -49,7 +52,9 @@ company registry; `ctmgr move` does the same and marks the original as moved.
 
 ## Local edits
 
-An installed item that was edited is an improvement in progress, not an error.
+Edit installed items where the agent tools read them (`~/.agents/skills/<name>/`
+on the machine, `.agents/...` in a project). Never edit generated subagent
+files; edit the persona. An installed item that was edited is an improvement in progress, not an error.
 `ctmgr status` lists them. Offer the user one of:
 
 - `ctmgr upload <name>`: publish the edit as a new version

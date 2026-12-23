@@ -230,17 +230,36 @@ pub fn place(
 
     let files_dir = match scope {
         Scope::Machine => {
+            // One folder per published version (and per alias, whose manifest
+            // carries the alias as its name).
+            let folder = if short == item.name {
+                v.to_string()
+            } else {
+                format!("{v}-as-{short}")
+            };
             let store = paths::store_dir()?
                 .join(reg.id())
                 .join(&item.namespace)
                 .join(&item.name)
-                .join(v.to_string());
-            if !store.is_dir() {
-                let tmp = fsx::temp_near(&store)?;
-                reg.extract(item, v, &tmp)?;
-                if short != item.name {
-                    item::set_metadata_name(item.kind, &tmp, &short)?;
-                }
+                .join(folder);
+            let tmp = fsx::temp_near(&store)?;
+            reg.extract(item, v, &tmp)?;
+            if short != item.name {
+                item::set_metadata_name(item.kind, &tmp, &short)?;
+            }
+            // A stored folder that no longer matches the published version was
+            // edited through a link; keep it as a copy and store the real one.
+            if store.is_dir() && hash::hash_dir(&store)? != hash::hash_dir(&tmp)? {
+                let kept = keep_copy(&store, &short)?;
+                crate::ui::info(&format!(
+                    "the stored {short} {v} had local edits; kept them in {}",
+                    paths::tilde(&kept)
+                ));
+                fsx::remove(&store)?;
+            }
+            if store.is_dir() {
+                fs::remove_dir_all(&tmp)?;
+            } else {
                 fs::rename(&tmp, &store)?;
             }
             if opts.copy {

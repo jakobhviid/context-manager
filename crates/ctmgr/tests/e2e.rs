@@ -152,6 +152,9 @@ fn install_edit_upload_and_update() {
             "minor",
             "-m",
             "improve",
+            // Naming the item's own registry is still the same line of versions.
+            "--to",
+            "team",
         ])
         .assert()
         .success();
@@ -162,10 +165,17 @@ fn install_edit_upload_and_update() {
         .stdout(predicate::str::contains("1.1.0"));
 
     // Pin to the old version, then follow again.
+    // The edit was made through the link, in the stored 1.0.0. Going back must
+    // give the published 1.0.0, not the edited folder.
     s.ctmgr(&s.home)
         .args(["pin", "context-manager", "1.0.0"])
         .assert()
         .success();
+    let back = fs::read_to_string(link.join("SKILL.md")).unwrap();
+    assert!(
+        !back.contains("An improvement."),
+        "pinning 1.0.0 brought back the local edit"
+    );
     s.ctmgr(&s.home)
         .args(["status"])
         .assert()

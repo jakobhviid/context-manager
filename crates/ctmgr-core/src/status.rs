@@ -59,10 +59,11 @@ impl Status {
                 self.agents_md,
                 Some(agentsmd::Fix::Renamed | agentsmd::Fix::Linked | agentsmd::Fix::NeedsMerge(_))
             )
-            || self
-                .space
-                .as_ref()
-                .is_some_and(|s| s.pending.is_some() || !s.edited_managed.is_empty())
+            || self.space.as_ref().is_some_and(|s| {
+                s.pending.is_some()
+                    || !s.edited_managed.is_empty()
+                    || s.latest.as_ref().is_some_and(|l| *l != s.version)
+            })
     }
 }
 

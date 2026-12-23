@@ -36,6 +36,44 @@ write or adopt  ->  upload  ->  install  ->  use and edit  ->  upload again
 
 `ctmgr status` is the hub. Run it, read what it says, run the command it names.
 
+## Words
+
+| Word | Means |
+|---|---|
+| item | a skill, a persona or a space template |
+| registry | a git repository of items; named locally (`company`, `mine`), identified by an `id` in its `registry.toml` |
+| namespace | the first part of an item's name, `team/pr-review`; owned by people, who alone can publish into it |
+| upload, publish | the same act: put a new version of an item into a registry (`ctmgr upload`) |
+| share | publish to a registry other people use, or `copy` an item there |
+| scope | where an item is installed: the machine, or a project |
+| selector | `@5` follows major 5, `@5.1` follows 5.1.x, nothing follows the latest |
+| pinned | frozen at one exact version (`@5.1.2`, or `ctmgr pin`); `update` leaves it alone |
+| edited | an installed item whose files differ from the version installed |
+
+Names can be short when they are unambiguous: `pr-review`, `team/pr-review` and
+`company:team/pr-review@2` all work. When two registries hold the same item
+(after a `copy`, say), ctmgr lists both and asks for the long form.
+
+## Tasks
+
+| The user says | Section |
+|---|---|
+| "set this up on my machine" | 1 |
+| "is there a skill / persona for ...?" | 2 |
+| "this project should have ..." | 3 |
+| "a colleague cloned the project" | 3 |
+| "I'm on a new machine and have a project that uses ctmgr" | 1, then 3 |
+| "share this skill I made" / "I have a hand-made skill" | 4 |
+| "I improved this skill" / status says `edited` | 5 |
+| "update everything" / "go back to the old version" | 6 |
+| "this is good enough for the company now" | 7 |
+| "start a new report / study / project space" | 8 |
+| "put this existing repo under a template" | 9 |
+| "the template has a new version" | 10 |
+| "make a template" | 11 |
+| "start a registry for the team" | 12 |
+| what a status means | Reading `status`, at the end |
+
 ## Who drives it
 
 **People** run ctmgr directly when they want to: it has short commands, asks
@@ -57,10 +95,19 @@ When an agent operates ctmgr for someone:
    the persona.
 6. During a space upgrade, follow `BRIEF.md`, never touch `sources/`, ask before
    deleting the person's content, and finish with `ctmgr space upgrade --done`.
+   When a migration note depends on something you cannot tell from the files
+   ("if the report is still open"), ask the person.
 
 ctmgr never calls a model. Where judgement is needed (merging instructions,
 migrating a space) it writes a brief and leaves the work to the person's own
 agent, local or hosted.
+
+**ctmgr never commits in a project.** Every command that changes a project
+(`install`, `update`, `uninstall`, `space new`, `space upgrade`, `fix`, and
+anything that writes the AGENTS.md rule) leaves the changes in the worktree.
+Review them and commit, so colleagues get the same state; `space upgrade` needs
+a clean worktree to start. Registries are different: there ctmgr commits and
+pushes itself.
 
 ---
 
@@ -154,11 +201,20 @@ what the lock lists:
 ctmgr install
 ```
 
+A colleague's first `ctmgr install` on a machine that lacks the project's
+registry offers to add it, from the URL the project records in `ctmgr.toml`.
+Outside a terminal it prints the `ctmgr registry add <name> <url>` command to
+run instead; the name is only a local label, so any name works, and
+`ctmgr setup --url <url>` does the same and makes it the default on a machine
+with no registries yet. Then `ctmgr install` again.
+
 Any command that writes to a project also applies the instruction-file rule:
-`AGENTS.md` is the one instruction file, and `CLAUDE.md` is a symlink to it. A
-lone `CLAUDE.md` is renamed and linked automatically. If both exist with
-different content, `ctmgr fix` writes a merge brief for an agent instead of
-choosing.
+`AGENTS.md` is the one instruction file, and `CLAUDE.md` is a symlink to it,
+because the team uses several agent tools and a real `CLAUDE.md` leaves all but
+one of them without the project's rules. A lone `CLAUDE.md` is renamed and
+linked automatically (git then shows `CLAUDE.md` as a type change and
+`AGENTS.md` as new). If both exist with different content, `ctmgr fix` writes a
+merge brief for an agent instead of choosing.
 
 ## 4. Share something you made
 
@@ -178,15 +234,21 @@ An existing one, made by hand in an agent's folder:
 
 ```sh
 ctmgr status                       # lists it as "not from a registry"
-ctmgr adopt dba-search             # publish it, then install it from the registry
+ctmgr adopt dba-search --to mine   # publish it, then install it from the registry
 ctmgr ignore old-experiment        # or stop listing it
 ```
+
+Without `--to`, `upload` and `adopt` publish a new item to the **default
+registry**, and that is often the company's. When the user says "keep it to
+myself", "private" or "not yet for the team", pass `--to` their own registry;
+`ctmgr registry list` shows which is which (`*` marks the default).
 
 `adopt` keeps a copy of the original under ctmgr's state folder before it
 replaces the folder with the installed version, so nothing is lost.
 
 Your namespace is the local part of your git email unless the registry is
 configured otherwise; a registry refuses uploads to namespaces you do not own.
+A first upload is `1.0.0`.
 Write good `description`, `use_when` and `not_for` lines: they are what
 `suggest` and every agent choose by.
 
@@ -204,6 +266,15 @@ ctmgr status
 edited: `ctmgr upload <name>` shares it, `fork` publishes it separately, ...
 ```
 
+**Where to edit.** Edit the installed files where the agent tools read them:
+`~/.agents/skills/<name>/` (or the tool's own folder, which links there) on the
+machine, `.agents/skills/<name>/` and `.agents/personas/<name>/` in a project.
+On the machine that folder is a link into ctmgr's store, so the edit lands in
+the stored copy of that version; ctmgr knows the published content by its hash,
+treats that copy as edited, and never hands it out as the published version
+again (installing that version later restores the published files and keeps
+the edited copy aside). Never edit generated subagent files; edit the persona.
+
 Then pick one:
 
 | You want | Run | What happens |
@@ -213,6 +284,15 @@ Then pick one:
 | the registry's newer version, without losing your edit | `ctmgr merge pr-review` | three-way merge; conflicts are marked in the files |
 | to keep it to yourself | `ctmgr detach pr-review` | the files become yours; ctmgr stops tracking them |
 | to throw the edit away | `ctmgr install pr-review --discard` | the registry version comes back; a copy of yours is kept |
+
+Which bump: `patch` for a fix or a clarification that does not change what the
+item does; `minor` for a new step, rule or capability that keeps what was
+there; `major` when it changes behaviour people rely on, such as removing a
+step or renaming something other items refer to.
+
+After `upload`, your installed copy is the new version and `status` shows it
+`current`. This holds with or without `--to`, as long as the target is the
+registry the item came from.
 
 `upload` refuses when someone published a newer version since you installed
 yours, and names `merge`: publishing over it would silently drop their work.
@@ -252,6 +332,16 @@ ctmgr copy mine:alice/pr-review company      # both continue independently
 ctmgr move mine:alice/pr-review company      # and retire the original
 ```
 
+Use `copy` when both should live on (you keep experimenting privately, the
+company gets the proven version). Use `move` when the company's copy replaces
+yours: the original is marked as moved, and every install of it switches over
+on the next `update`.
+
+After a `copy`, the short name `pr-review` matches both registries, so name it
+in full (`company:alice/pr-review`) in commands like `show` and `versions`.
+Your installed copy keeps coming from where you installed it; install the
+company's copy instead if you want to follow that line.
+
 Both keep the version number, so `1.4.0` means the same content in both places,
 and the copy records its origin in `derived_from` by registry id (a private
 registry's URL is never written into a shared one). After a `move`, everyone
@@ -262,7 +352,8 @@ Where a write goes is never guessed. In order: `--to`; for an installed item,
 the registry it came from; for a folder inside a registry checkout, that
 registry; the project's standing rule; the default registry. With several
 registries and none of these, ctmgr refuses. A company project can make the
-company registry its standing rule, so whatever is made there goes there:
+company registry its standing rule, so new items made there go there (an
+installed item's new versions still go back to the registry it came from):
 
 ```toml
 # ctmgr.toml
@@ -281,8 +372,12 @@ ctmgr space new report-space ./acme-report --var people=alice,bob
 cd acme-report && git add -A && git commit -m "Start from report-space 1.0.0"
 ```
 
-`space new` renders the template's files with your variables (it asks for any
-not given, in a terminal; `project` defaults to the folder name), creates one
+`ctmgr show report-space` lists the template's variables, including those of
+the templates it extends, with their defaults. `space new` renders the
+template's files with your variables (in a terminal it asks for any not given;
+outside one it uses the defaults; a variable without a default is required,
+and `show` marks it `[required]`; `project` defaults to the folder name) and
+prints where each value came from. It creates one
 `temp/<person>/` per person, installs the items the template requires into the
 project, writes `AGENTS.md` with `CLAUDE.md` linked, and records the template
 and version in `ctmgr.toml`. Colleagues clone the repository and have
@@ -315,7 +410,7 @@ the required items with `ctmgr install <item> --project`.
 ```sh
 git status                         # the worktree must be clean
 ctmgr space upgrade
-# have your agent follow .ctmgr/upgrade/1.0.0-to-1.1.0/BRIEF.md
+# have your agent follow .ctmgr/upgrade/1.0.0-to-1.1.0/BRIEF.md (in the project)
 ctmgr space upgrade --done         # or --abort
 git diff && git commit -am "Upgrade to report-space 1.1.0"
 ```
@@ -327,7 +422,8 @@ purpose, so the rest is judgement. The brief holds the template's migration
 notes for each version in between, the template's own diff, the new template
 rendered with this project's variables, and the managed files that were kept
 because they had local edits. The person's agent does that part; `--done`
-records the new version.
+records the new version and removes `.ctmgr/upgrade/`, and `--abort` returns
+the record to the old version (undo file changes with git).
 
 ## 11. Write or change a space template
 

@@ -233,7 +233,7 @@ people = ["alice", "bob"]
 registry = "r-5d1f0c7a9b3e"              # standing rule for new items made here; optional
 
 [install]                                # items asked for by hand, with selectors
-"r-5d1f0c7a9b3e:energy/dso" = "1"
+"r-5d1f0c7a9b3e:energy/dso" = "1"        # "" follows the latest version
 ```
 
 ### `ctmgr.lock`
