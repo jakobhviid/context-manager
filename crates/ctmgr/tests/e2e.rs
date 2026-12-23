@@ -1,0 +1,372 @@
+//! End-to-end: a registry in a local bare repository, a sandboxed HOME, and the
+//! main workflows driven through the real binary.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use assert_cmd::prelude::*;
+use predicates::prelude::*;
+
+struct Sandbox {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    home: PathBuf,
+}
+
+impl Sandbox {
+    fn new() -> Sandbox {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let home = root.join("home");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let s = Sandbox {
+            _tmp: tmp,
+            root,
+            home,
+        };
+        for (k, v) in [
+            ("user.email", "alice@example.com"),
+            ("user.name", "Alice"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+            ("init.defaultBranch", "main"),
+        ] {
+            s.git(&s.root, &["config", "--global", k, v]);
+        }
+        s
+    }
+
+    fn env(&self, c: &mut Command) {
+        c.env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_DATA_HOME", self.home.join(".local/share"))
+            .env("XDG_STATE_HOME", self.home.join(".local/state"))
+            .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
+            .env("NO_COLOR", "1")
+            .env_remove("CTMGR_REGISTRY");
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) {
+        let mut c = Command::new("git");
+        self.env(&mut c);
+        let out = c.current_dir(dir).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn ctmgr(&self, dir: &Path) -> Command {
+        let mut c = Command::cargo_bin("ctmgr").unwrap();
+        self.env(&mut c);
+        c.current_dir(dir);
+        c
+    }
+
+    /// A registry with the samples, pushed to a bare repository, added as `team`.
+    fn registry(&self) -> PathBuf {
+        let bare = self.root.join("team.git");
+        self.git(
+            &self.root,
+            &["init", "-q", "--bare", bare.to_str().unwrap()],
+        );
+        let work = self.root.join("work");
+        self.git(
+            &self.root,
+            &[
+                "clone",
+                "-q",
+                bare.to_str().unwrap(),
+                work.to_str().unwrap(),
+            ],
+        );
+        self.ctmgr(&work)
+            .args(["init", "--name", "team", "--push"])
+            .assert()
+            .success();
+        self.ctmgr(&self.root)
+            .args(["registry", "add", "team", bare.to_str().unwrap()])
+            .assert()
+            .success();
+        work
+    }
+}
+
+#[test]
+fn init_produces_a_valid_registry() {
+    let s = Sandbox::new();
+    let work = s.registry();
+    s.ctmgr(&work)
+        .arg("check")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("registry is valid"));
+    s.ctmgr(&s.root)
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("team/context-manager")
+                .and(predicate::str::contains("team/basic-space")),
+        );
+}
+
+#[test]
+fn install_edit_upload_and_update() {
+    let s = Sandbox::new();
+    s.registry();
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager"])
+        .assert()
+        .success();
+    let link = s.home.join(".agents/skills/context-manager");
+    assert!(link.join("SKILL.md").is_file());
+    assert!(
+        fs::symlink_metadata(s.home.join(".claude/skills/context-manager"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    // A local edit is reported, then published as a new version.
+    let mut text = fs::read_to_string(link.join("SKILL.md")).unwrap();
+    text.push_str("\nAn improvement.\n");
+    fs::write(link.join("SKILL.md"), text).unwrap();
+    s.ctmgr(&s.home)
+        .arg("status")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("edited"));
+    s.ctmgr(&s.home)
+        .args(["upload", "context-manager"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--bump"));
+    s.ctmgr(&s.home)
+        .args([
+            "upload",
+            "context-manager",
+            "--bump",
+            "minor",
+            "-m",
+            "improve",
+        ])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1.1.0"));
+
+    // Pin to the old version, then follow again.
+    s.ctmgr(&s.home)
+        .args(["pin", "context-manager", "1.0.0"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .args(["status"])
+        .assert()
+        .stdout(predicate::str::contains("pinned (1.1.0 available)"));
+    s.ctmgr(&s.home)
+        .args(["unpin", "context-manager"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home).args(["update"]).assert().success();
+    s.ctmgr(&s.home)
+        .args(["list", "--installed", "--json"])
+        .assert()
+        .stdout(predicate::str::contains("\"version\": \"1.1.0\""));
+}
+
+#[test]
+fn personas_go_into_the_project_and_restore_from_the_lock() {
+    let s = Sandbox::new();
+    s.registry();
+    let proj = s.root.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    s.git(&proj, &["init", "-q"]);
+    fs::write(proj.join("CLAUDE.md"), "# Instructions\n").unwrap();
+    s.ctmgr(&proj)
+        .args(["install", "security-reviewer"])
+        .assert()
+        .success();
+    assert!(proj
+        .join(".agents/personas/security-reviewer/PERSONA.md")
+        .is_file());
+    assert!(
+        fs::read_to_string(proj.join(".claude/agents/security-reviewer.md"))
+            .unwrap()
+            .contains("Generated by ctmgr")
+    );
+    // A lone CLAUDE.md became AGENTS.md with CLAUDE.md linking to it.
+    assert!(proj.join("AGENTS.md").is_file());
+    assert_eq!(
+        fs::read_link(proj.join("CLAUDE.md")).unwrap(),
+        PathBuf::from("AGENTS.md")
+    );
+
+    fs::remove_dir_all(proj.join(".agents")).unwrap();
+    s.ctmgr(&proj)
+        .arg("status")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("missing"));
+    s.ctmgr(&proj).arg("install").assert().success();
+    assert!(proj
+        .join(".agents/personas/security-reviewer/PERSONA.md")
+        .is_file());
+}
+
+#[test]
+fn spaces_are_created_and_upgraded_with_a_brief() {
+    let s = Sandbox::new();
+    let work = s.registry();
+    s.ctmgr(&s.root)
+        .args([
+            "space",
+            "new",
+            "report-space",
+            "acme",
+            "--var",
+            "people=alice,bob",
+            "--var",
+            "audience=the board",
+        ])
+        .assert()
+        .success();
+    let sp = s.root.join("acme");
+    assert!(sp.join("temp/alice/README.md").is_file() && sp.join("temp/bob/README.md").is_file());
+    assert!(fs::read_to_string(sp.join("AGENTS.md"))
+        .unwrap()
+        .starts_with("# acme"));
+    assert!(fs::read_to_string(sp.join("report/OUTLINE.md"))
+        .unwrap()
+        .contains("Audience: the board"));
+    assert!(sp.join(".agents/skills/context-space/SKILL.md").is_file());
+    s.git(&sp, &["add", "-A"]);
+    s.git(&sp, &["commit", "-qm", "init"]);
+
+    // A new template version without a migration note is refused.
+    let wf = work.join("spaces/team/report-space/files/report/OUTLINE.md");
+    fs::write(
+        &wf,
+        "# {{project}}\n\nAudience: {{audience}}\n\n1. Summary\n",
+    )
+    .unwrap();
+    s.ctmgr(&s.root)
+        .args([
+            "upload",
+            "./work/spaces/team/report-space",
+            "--bump",
+            "minor",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("migrations/1.1.0.md"));
+    fs::write(
+        work.join("spaces/team/report-space/migrations/1.1.0.md"),
+        "# 1.1.0\n\nShorter outline.\n",
+    )
+    .unwrap();
+    s.ctmgr(&s.root)
+        .args([
+            "upload",
+            "./work/spaces/team/report-space",
+            "--bump",
+            "minor",
+        ])
+        .assert()
+        .success();
+
+    s.ctmgr(&sp).args(["space", "upgrade"]).assert().success();
+    let brief = fs::read_to_string(sp.join(".ctmgr/upgrade/1.0.0-to-1.1.0/BRIEF.md")).unwrap();
+    assert!(brief.contains("Shorter outline."));
+    s.ctmgr(&sp).arg("status").assert().code(1);
+    s.ctmgr(&sp)
+        .args(["space", "upgrade", "--done"])
+        .assert()
+        .success();
+    s.ctmgr(&sp)
+        .args(["space", "status", "--json"])
+        .assert()
+        .stdout(predicate::str::contains("\"version\": \"1.1.0\""));
+}
+
+#[test]
+fn several_registries_need_a_target_and_items_can_be_copied() {
+    let s = Sandbox::new();
+    s.registry();
+    let bare = s.root.join("mine.git");
+    s.git(&s.root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    let mw = s.root.join("minework");
+    s.git(
+        &s.root,
+        &["clone", "-q", bare.to_str().unwrap(), mw.to_str().unwrap()],
+    );
+    s.ctmgr(&mw)
+        .args(["init", "--name", "mine", "--no-samples", "--push"])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["registry", "add", "mine", bare.to_str().unwrap()])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["configure", "unset", "default_registry"])
+        .assert()
+        .success();
+
+    s.ctmgr(&s.root)
+        .args(["new", "skill", "draft"])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["upload", "./draft"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--to"));
+    s.ctmgr(&s.root)
+        .args(["upload", "./draft", "--to", "mine"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("mine:alice/draft@1.0.0"));
+    s.ctmgr(&s.root)
+        .args(["copy", "mine:alice/draft", "team"])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["show", "team:alice/draft", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("derived_from"));
+}
+
+#[test]
+fn adopting_a_hand_made_skill_publishes_and_tracks_it() {
+    let s = Sandbox::new();
+    s.registry();
+    let d = s.home.join(".claude/skills/hand-made");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(
+        d.join("SKILL.md"),
+        "---\nname: hand-made\ndescription: Something made by hand.\n---\n\nBody.\n",
+    )
+    .unwrap();
+    s.ctmgr(&s.home)
+        .arg("status")
+        .assert()
+        .stdout(predicate::str::contains("not from a registry"));
+    s.ctmgr(&s.home)
+        .args(["adopt", "hand-made"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("team:alice/hand-made"));
+    assert!(fs::symlink_metadata(&d).unwrap().file_type().is_symlink());
+}

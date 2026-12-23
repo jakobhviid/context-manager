@@ -1,0 +1,57 @@
+# ROADMAP.md
+
+What is not built yet. Nothing shipped stays in this file: when something lands,
+delete its entry.
+
+## Before the first release
+
+- **Publish.** The GitHub repository, a first tagged release through
+  `release.yml`, the formula in the tap, and `install.sh` tried on a clean
+  machine.
+- **Dogfood.** A real registry made with `ctmgr init`, used on two machines, with
+  the team's existing spaces (a client report, a standards corpus, a
+  problem-understanding space, a persona library) adopted, and the template
+  family producing spaces of their shape.
+
+## Gaps in what exists
+
+- **Base-template migration notes.** `space upgrade` puts the migration notes of
+  the template itself into the brief, not those of the templates it extends. A
+  change in a base reaches a space only when the extending template is
+  republished, and its own note has to repeat what changed. Recording each
+  layer's version in `ctmgr.toml` would let the brief include every layer.
+- **Stale subagent files.** Editing a persona's `PERSONA.md` does not re-render
+  its subagent files; they catch up on the next `update`, `merge` or upload.
+  `status` should flag it, and `fix` (or a `render` command) redo it.
+- **Project shadows machine.** A project item with the same name as a machine
+  item shadows it; `status` does not yet warn when their versions differ.
+- **`install --link`.** Linking a project item to a working copy on this machine,
+  for trying a skill under development in a real project.
+- **`requires` on skills and personas.** Only space templates have `requires`.
+  A skill that needs another skill or a persona is not resolved yet.
+- **Forks follow their origin.** `merge` takes newer versions of the item
+  itself; taking changes from the item a fork was derived from is not built.
+- **Single-file personas.** `upload ./agents/dso.md --kind persona` (a persona
+  written as a subagent file) should wrap the file into a persona folder.
+- **Interactive tests.** The `[Y/n]` upgrade question, the bump question in
+  `upload` and the variable questions in `space new` are tested by hand only.
+
+## Phase 2
+
+- **PR mode.** `upload --branch` pushes a branch instead of the main branch; the
+  host's PR flow and CODEOWNERS take it from there.
+- **Retiring items.** Mark an item or a version as deprecated, so `update` and
+  `show` warn and `search` hides it.
+
+## Open questions
+
+- **Owner identity.** `git config user.email` is easy to change. Good enough for
+  a team that trusts each other; if not, signed commits could be verified
+  against an allowed-signers file in the registry.
+- **Should `--overwrite` exist at all?** It is convenient for fixing a typo
+  minutes after an upload, and it breaks reproducibility for anyone who froze
+  that version. The alternative is always bumping the patch.
+- **Agent priority.** Which agents to test first, given the local-model setups
+  in use.
+- **A GUI.** Not planned. The CLI plus `--llm` covers the one user who prefers a
+  GUI, by letting their agent drive it.

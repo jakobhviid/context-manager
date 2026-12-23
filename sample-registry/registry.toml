@@ -1,0 +1,12 @@
+# Replaced by `ctmgr init`. Kept so the sample folder is a readable registry for tests.
+format = 1
+id = "r-sample000000"
+name = "sample"
+min_ctmgr = "0.1.0"
+
+[categories]
+general = "Shared for general use"
+space = "Required by space templates"
+
+[namespaces.team]
+owners = ["*"]

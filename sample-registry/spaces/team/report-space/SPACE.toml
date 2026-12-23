@@ -1,0 +1,11 @@
+name = "report-space"
+description = "A context space that ends in a written report, reviewed by personas before delivery"
+version = "1.0.0"
+category = "space"
+extends = "team/basic-space@1"
+requires = ["team/plain-reader@1"]
+
+[[variables]]
+name = "audience"
+prompt = "Who reads the report?"
+default = "the client"

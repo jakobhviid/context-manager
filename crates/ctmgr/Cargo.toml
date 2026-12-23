@@ -1,0 +1,30 @@
+[package]
+name = "ctmgr"
+description = "Context Manager: share agent skills and personas, and scaffold and upgrade context spaces, through plain git registries."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+
+[[bin]]
+name = "ctmgr"
+path = "src/main.rs"
+
+[dependencies]
+ctmgr-core = { path = "../ctmgr-core" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+clap_complete = "4"
+clap_mangen = "0.2"
+libc = "0.2"
+dialoguer = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
+
+[lints]
+workspace = true

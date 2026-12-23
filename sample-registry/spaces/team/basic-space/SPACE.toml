@@ -1,0 +1,21 @@
+name = "basic-space"
+description = "A project repository that collects sources, notes and derived context for one piece of work"
+version = "1.0.0"
+category = "space"
+requires = ["team/context-space@1", "team/context-manager@1", "team/persona-review@1"]
+managed = ["internal/WORKFLOW.md"]
+
+[[variables]]
+name = "project"
+prompt = "Project name"
+
+[[variables]]
+name = "purpose"
+prompt = "One sentence: what is this space for?"
+default = "Collect and distil the material for this project."
+
+[[variables]]
+name = "people"
+prompt = "People on the team (short names, comma separated)"
+list = true
+default = ""

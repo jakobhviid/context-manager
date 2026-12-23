@@ -1,0 +1,357 @@
+# SPEC.md
+
+The file formats and rules every command follows. This is the parser of record:
+where it and the code disagree, the code wins and this file is the bug.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains why things are this way.
+
+## 1. Names and versions
+
+### Names
+
+| Part | Rule |
+|---|---|
+| namespace, item name | lowercase `a-z`, digits and `-`; no leading, trailing or double `-`; 1 to 64 characters |
+| full name | `<namespace>/<name>`, for example `energy/dso` |
+| qualified name | `<registry>:<namespace>/<name>`, where `<registry>` is a configured registry's local name |
+| reference | a qualified or full name, or a bare `<name>`, optionally followed by `@<selector>` |
+
+A bare or full name resolves when exactly one item across the configured
+registries matches. Otherwise the command refuses and lists the matches.
+
+Names are unique within a namespace across all kinds.
+
+### Versions and selectors
+
+Versions are semver `MAJOR.MINOR.PATCH`. A leading `v` is accepted on input and
+never stored.
+
+| Selector | Matches |
+|---|---|
+| none | the highest version |
+| `5` | the highest `5.x.y` |
+| `5.1` | the highest `5.1.x` |
+| `5.1.2` | exactly `5.1.2` |
+
+### Tags
+
+A published version is an annotated git tag in its registry:
+
+```
+<namespace>/<name>@<version>        e.g. energy/dso@1.2.0
+```
+
+The tag message is the upload message. The tag is the authority on which
+versions exist; the version in the item's manifest mirrors it.
+
+## 2. The registry
+
+```
+registry.toml
+GUIDE.md                               # optional: the team's authoring rules
+skills/<namespace>/<name>/SKILL.md     # plus any other files of the skill
+personas/<namespace>/<name>/PERSONA.md # plus any other files of the persona
+spaces/<namespace>/<name>/SPACE.toml   # plus files/ and migrations/
+```
+
+Anything else in the repository is ignored.
+
+### `registry.toml`
+
+```toml
+format = 1                    # registry layout version
+id = "r-5d1f0c7a9b3e"         # stable identity; written by `ctmgr init`, never changed
+name = "acme"                 # suggested local name when someone adds the registry
+min_ctmgr = "0.1.0"           # lowest ctmgr that can read this registry; written by ctmgr
+recommended_ctmgr = "0.1.0"   # optional; older apps print a daily note
+
+[categories]                  # the allowed categories, with a description each
+general = "Shared for general use"
+space = "Required by space templates"
+
+[namespaces.acme]
+owners = ["*"]                # "*" lets anyone with push access publish
+
+[namespaces.alice]
+owners = ["alice@example.com"]
+
+[moved]                       # items moved to another registry
+"alice/pr-review" = "r-0a9e44c1d2f7:alice/pr-review"
+```
+
+- An owner is a git `user.email`.
+- `general` is the category of an item that names none. A registry must declare
+  it.
+
+## 3. Manifests
+
+### `SKILL.md` and `PERSONA.md`
+
+Markdown with YAML frontmatter, in the [Agent Skills](https://agentskills.io)
+shape:
+
+```markdown
+---
+name: dso
+description: Distribution System Operator. Reviews from a local-grid, infrastructure-first view.
+metadata:
+  version: 1.2.0
+  category: general
+  use_when: Reviewing anything that touches grid capacity, connections or tariffs.
+  not_for: Transmission-level questions; use energy/tso.
+  language: en
+  derived_from: r-5d1f0c7a9b3e:energy/dso@1.1.0
+---
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | the item name; equals its folder name |
+| `description` | yes | what it is and when to use it; at most 1024 characters |
+| `metadata.version` | written by `upload` | mirrors the tag |
+| `metadata.category` | no | one of the registry's categories; default `general` |
+| `metadata.use_when` | no | one line: when to pick this item |
+| `metadata.not_for` | no | one line: when not to, and what to use instead |
+| `metadata.language` | no | `en` (default) or another language code; personas |
+| `metadata.derived_from` | written by `fork` and `copy` | `<registry-id>:<ns>/<name>@<version>` |
+
+Other frontmatter fields (`license`, `allowed-tools`, and so on) are kept as
+they are.
+
+### `SPACE.toml`
+
+```toml
+name = "report-space"
+description = "A report built from meetings and documents"
+version = "1.0.0"                       # mirrors the tag; written by `upload`
+category = "space"                      # optional
+extends = "acme/basic-space@1"        # optional; a space template in the same registry
+requires = ["acme/persona-review@1"]    # items installed into every new space
+managed = ["SPACE.md", "tools/**"]      # paths ctmgr keeps owning after creation
+
+[[variables]]
+name = "project"
+prompt = "Project name"
+
+[[variables]]
+name = "people"
+prompt = "People on the team, comma separated"
+list = true
+default = ""
+```
+
+- `files/` holds the tree written into a new space. Symlinks are kept as
+  symlinks.
+- In file contents and path segments, `{{name}}` is replaced by the variable's
+  value. A list variable is joined with `, ` in contents. A path segment that is
+  exactly `{{name}}` of a list variable expands to one copy per value, so
+  `temp/{{people}}/README.md` becomes one folder per person.
+- Files that are not UTF-8 are copied without replacement.
+- `migrations/<version>.md` describes what changed in that version and what a
+  space must do. A minor or major version must have one.
+- With `extends`, the base is rendered first and this template's `files/` are
+  written on top. `requires`, `managed` and `variables` are the union of both.
+
+## 4. Machine state
+
+| Path | Holds |
+|---|---|
+| `$XDG_CONFIG_HOME/ctmgr/config.toml` | settings and registries |
+| `$XDG_DATA_HOME/ctmgr/registries/<name>/` | the managed clone of each registry |
+| `$XDG_DATA_HOME/ctmgr/store/<registry-id>/<ns>/<name>/<version>/` | installed versions |
+| `$XDG_STATE_HOME/ctmgr/installed.toml` | what is installed at machine scope |
+| `$XDG_STATE_HOME/ctmgr/discarded/` | copies kept by `install --discard` |
+| `~/.agents/skills/<name>`, `~/.agents/personas/<name>` | links into the store |
+
+Defaults when unset: `~/.config`, `~/.local/share`, `~/.local/state`. A relative
+or empty XDG variable is ignored.
+
+### `config.toml`
+
+```toml
+default_registry = "mine"     # local name of the registry new items go to
+agents = "auto"               # "auto" or a comma list of agent ids
+link = "symlink"              # machine scope: "symlink" or "copy"
+fetch_interval = "10m"        # how stale a clone may be before a read fetches; "0" always fetches
+update_auto = false           # upgrade without asking when the app is too old for a registry
+
+[[registry]]
+name = "mine"
+url = "git@github.com:alice/context-registry.git"
+namespace = "alice"           # your namespace in this registry
+id = "r-0a9e44c1d2f7"         # learned on first fetch
+
+[ignore]                      # local items `status` stops listing
+skills = ["scratch"]
+personas = []
+```
+
+Scalars are managed with `ctmgr configure`; `[[registry]]` with
+`ctmgr registry`; `[ignore]` with `ctmgr ignore`.
+
+### `installed.toml`
+
+```toml
+format = 1
+
+[[item]]
+kind = "skill"
+registry = "r-5d1f0c7a9b3e"
+name = "acme/pr-review"         # full name
+version = "1.4.0"
+commit = "9c1e0b7…"             # commit of the tag
+hash = "sha256:6f2c…"           # content hash at install
+selector = "1"                  # "" when following the latest
+pinned = false
+path = "~/.agents/skills/pr-review"
+links = ["~/.claude/skills/pr-review"]
+rendered = []                   # subagent files rendered from a persona
+category = "general"
+```
+
+## 5. Projects
+
+A project is the nearest ancestor of the current directory holding `ctmgr.toml`.
+
+### `ctmgr.toml`
+
+```toml
+format = 1
+
+[space]                                  # present when made or adopted from a template
+template = "r-5d1f0c7a9b3e:acme/report-space"
+version = "1.0.0"
+pending = ""                             # target version while an upgrade is in progress
+
+[space.variables]
+project = "Grid study"
+people = ["alice", "bob"]
+
+[registries]                             # registries this project uses: id = URL hint
+"r-5d1f0c7a9b3e" = "git@github.com:acme/context-registry.git"
+
+[upload]
+registry = "r-5d1f0c7a9b3e"              # standing rule for new items made here; optional
+
+[install]                                # items asked for by hand, with selectors
+"r-5d1f0c7a9b3e:energy/dso" = "1"
+```
+
+### `ctmgr.lock`
+
+The same `[[item]]` shape as `installed.toml`, with paths relative to the project
+root and one more field:
+
+```toml
+reason = "space"     # "space" (the template requires it) or "requested"
+```
+
+It also records the hashes of a space's managed files as rendered, so
+`space upgrade` can tell edited ones from untouched ones:
+
+```toml
+[[managed]]
+path = "internal/WORKFLOW.md"
+hash = "sha256:91be…"
+```
+
+Project items are real files in `.agents/skills/<name>/` and
+`.agents/personas/<name>/`, committed with the project. Tool folders that do not
+read `.agents/` get relative symlinks; subagent files are rendered.
+
+## 6. Content hash
+
+`sha256:` followed by the hex SHA-256 over every regular file and symlink in the
+item folder, sorted by relative path (`/`-separated), each contributing:
+
+```
+<relative path> NUL <"f" or "l"> NUL <byte length> NUL <bytes, or the link target>
+```
+
+`.git` is skipped. `metadata.version` is part of the content, which is why the
+hash is taken after `upload` writes it.
+
+## 7. Agent table
+
+Built in, converted from vercel-labs/skills (MIT). Each agent has an id, a
+detection marker, its project and user skill folders, and, where it supports
+subagents, where rendered persona files go and in which format:
+
+| id | detected by | skills (project / user) | subagents (project / user, format) |
+|---|---|---|---|
+| `claude-code` | `~/.claude` | `.claude/skills` / `~/.claude/skills` | `.claude/agents` / `~/.claude/agents`, markdown |
+| `codex` | `~/.codex` | `.agents/skills` / `~/.agents/skills` | `.codex/agents` / `~/.codex/agents`, toml |
+| `opencode` | `~/.config/opencode` | `.agents/skills` / `~/.agents/skills` | `.opencode/agents` / `~/.config/opencode/agents`, markdown with `mode: subagent` |
+| `github-copilot` | `~/.copilot` | `.agents/skills` / `~/.agents/skills` | `.github/agents` / `~/.copilot/agents`, `.agent.md` |
+| `cursor`, `gemini-cli`, `amp`, `goose`, `cline`, and the other tools that read `.agents/skills` | their own folder | `.agents/skills` / `~/.agents/skills` | none |
+
+An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
+
+## 8. Uploads
+
+1. Resolve the source: a path, or an installed item by name.
+2. Validate: manifest present, `name` equals the folder (the item's name for an
+   installed item), `description` present, category declared by the registry,
+   size under 10 MiB.
+3. Resolve the target registry: `--to`; else the item's origin for an installed
+   item; else the registry whose checkout holds the folder
+   (`<checkout>/<kind>/<ns>/<name>`); else the project's `[upload] registry`;
+   else `default_registry`; else the only registry. With several registries and
+   none of these, refuse.
+4. Resolve the namespace: `--namespace`; else the installed item's own; else
+   the checkout folder's; else the registry's `namespace` setting; else the
+   local part of `git config user.email`, lowercased, with `.`, `_` and `+` as
+   `-`. Refuse unless that email is an owner, or the owners include `*`.
+5. Fetch the registry. Decide the version:
+
+| Situation | Result |
+|---|---|
+| new item | `--version`, else `1.0.0` |
+| content equals the latest version | nothing to do |
+| changed, installed from a version older than the latest | refuse; `merge` first |
+| changed, no flag | refuse with the flags below; in a terminal, ask |
+| `--bump patch\|minor\|major` | next version from the latest |
+| `--version X.Y.Z` | must be higher than every existing version |
+| `--overwrite` | replace the latest version and move its tag |
+| space template, minor or major, no `migrations/<version>.md` | refuse |
+
+6. Copy the item into the clone, write its version into the manifest, commit
+   `<ns>/<name>@<version>: <message>` with the user's own git identity and
+   signing, tag, and `git push --atomic origin HEAD <tag>`.
+7. If the push is rejected, reset to the remote and repeat from step 5, up to
+   three times.
+8. Record the new version as installed, so the local copy is current.
+
+## 9. Setup and detection
+
+`ctmgr setup [<url-or-path>]` adds a registry and, when it is the first, makes
+it the default.
+
+- With an argument: use it.
+- Without, detect, in order: `$CTMGR_REGISTRY`; repositories under the usual dev
+  folders (`developer`, `dev`, `src`, `code`, `projects`, `work`, `repos`, `git`,
+  `sources`, `workspace`, any case, up to three levels, a repository is a leaf,
+  hidden folders skipped) whose root holds `registry.toml` with an `id`, using
+  their `origin` URL; then, for the most common `host/owner` among those
+  repositories' remotes, `git ls-remote` on `context-registry`, `skills` and
+  `agent-skills`, accepted only once a shallow fetch shows a `registry.toml`.
+- Probing runs with `GIT_TERMINAL_PROMPT=0`, SSH in batch mode, and a timeout.
+- In a terminal: a picker, with "enter a URL" last. Otherwise: exactly one
+  candidate is used; none or several fail with the list.
+
+Setup also offers the `context-manager` shell alias and completions.
+
+## 10. `AGENTS.md` and `CLAUDE.md`
+
+In a project, any command that writes to it, and `ctmgr fix`, apply:
+
+| Found | Done |
+|---|---|
+| `CLAUDE.md`, no `AGENTS.md` | rename to `AGENTS.md`, link `CLAUDE.md -> AGENTS.md` |
+| both, same content | replace `CLAUDE.md` with the link |
+| both, different content | leave both; write a merge brief; `status` reports it |
+| `CLAUDE.md` already a link to `AGENTS.md` | nothing |
+
+## 11. Exit codes
+
+`0` success, `1` an error, `2` a usage error. `status` and `check` exit `1` when
+they report a problem, so they can gate CI.

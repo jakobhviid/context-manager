@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+homepage = "https://github.com/jakobhviid/context-manager"
+
+# The clippy gate lives here so a bare local `cargo clippy` enforces what CI runs.
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = true

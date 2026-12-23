@@ -1,0 +1,12 @@
+# Example CI for a registry: validate every item on push.
+name: check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: curl -fsSL https://raw.githubusercontent.com/jakobhviid/context-manager/main/install.sh | sh
+      - run: ctmgr check .
