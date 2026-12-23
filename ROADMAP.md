@@ -17,11 +17,10 @@ delete its entry.
   change in a base reaches a space only when the extending template is
   republished, and its own note has to repeat what changed. Recording each
   layer's version in `ctmgr.toml` would let the brief include every layer.
-- **Plain installs follow major versions.** `install <name>` records no
-  selector, so a publisher's major bump reaches every such install on the next
-  `update`. Recording `@<major>` by default (as Cargo does) would make "don't
-  surprise people" the default; it changes what existing locks mean, so it
-  needs a decision.
+- **Make major jumps visible in `update`.** Plain installs follow the latest
+  version across majors by design (decided 2026-12-23: pin if you want
+  stability, otherwise it just updates). `update` should mark a major jump
+  and show the publisher's upload message, not just "(was 1.4.0)".
 - **Missing space files in `status`.** After `space adopt` without
   `--add-missing`, `status` says everything is current even though template
   files are missing; only `space adopt` reports the distance.
