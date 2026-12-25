@@ -1,0 +1,59 @@
+# Context Manager
+
+> Context Manager (ctmgr) shares agent skills and reviewer personas inside a team, and scaffolds and upgrades the context spaces you work in, all through a plain git repository, for Claude Code, Codex, OpenCode, Cursor and the other agents that read SKILL.md.
+
+Share agent skills and reviewer personas inside a team, and scaffold and upgrade the context spaces you work in, all through a plain git repository. The complete reference, for people and LLMs, is built into the tool: run `ctmgr --llm`.
+Context Manager is one of the software projects by Jakob Hviid, all listed at https://jakob.hviid.phd/software/ (for LLMs: https://jakob.hviid.phd/llms.txt).
+
+## What it does
+
+- **Any agent**: Skills follow the Agent Skills format and install into Claude Code, Codex, OpenCode, Cursor, Copilot, Gemini CLI and the other agents that read `SKILL.md`. Local models included.
+- **Any git host, no server**: The registry is a git repository and nothing more. GitHub, Forgejo, GitLab or a bare repo over SSH all work the same, with your own git credentials. There is nothing to host.
+- **Edits are improvements**: Editing an installed skill is not drift to be corrected. `ctmgr status` notices the edit, and one `ctmgr upload` shares it with the team as the next version.
+- **Namespaces and versions**: Items live as `namespace/name`, every upload is the next number, and nobody overwrites an item they do not own. `ctmgr install pr-review@5` pins a version.
+- **Personas to review from**: A persona is a point of view, like a security reviewer or a grid operator. It installs into a project and becomes a subagent in each agent tool, so "have the security reviewer look at this" works.
+- **Context spaces**: A space template is the starting layout of a project repository, with the skills and personas it needs. `ctmgr space new` creates one, and the space upgrades when its template improves.
+
+## Install
+
+Homebrew, on macOS and Linux. Pours a prebuilt binary, so no compiler is needed. The tap is trusted once first, as Homebrew 6 and later ask.
+
+```sh
+brew trust --tap jakobhviid/tap
+brew install jakobhviid/tap/context-manager
+```
+
+Or one line, without Homebrew. No compiler and no root: installs to `~/.local/bin`. Suited to servers, containers and immutable distros.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jakobhviid/context-manager/main/install.sh | sh
+```
+
+Then connect to your team's registry. Finds the registry among the repositories you already have and asks which one, or takes its address with `--url`. Git does the authentication, with your own keys.
+
+```sh
+ctmgr setup
+```
+
+No registry yet? Start one. Turns a git repository into a registry that works from the first minute, with sample skills, personas and space templates to edit or delete.
+
+```sh
+ctmgr init --push
+```
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/jakobhviid/context-manager/main/README.md): what it is, install and a quick look
+- [WORKFLOWS.md](https://raw.githubusercontent.com/jakobhviid/context-manager/main/WORKFLOWS.md): every task, from setting up a machine to running a registry
+- [ARCHITECTURE.md](https://raw.githubusercontent.com/jakobhviid/context-manager/main/ARCHITECTURE.md): the model of registries, items, scopes, drift and spaces
+- [SPEC.md](https://raw.githubusercontent.com/jakobhviid/context-manager/main/SPEC.md): the formats
+- [PRINCIPLES.md](https://raw.githubusercontent.com/jakobhviid/context-manager/main/PRINCIPLES.md): the rules every change keeps
+- [ROADMAP.md](https://raw.githubusercontent.com/jakobhviid/context-manager/main/ROADMAP.md): what is not built yet
+
+## Optional
+
+- [Project page](https://jakob.hviid.phd/context-manager/): the page this file accompanies
+- [Source](https://github.com/jakobhviid/context-manager): MIT licensed
+- [Releases](https://github.com/jakobhviid/context-manager/releases)
+- [All software by Jakob Hviid](https://jakob.hviid.phd/software/)
+- [Jakob Hviid's site, for LLMs](https://jakob.hviid.phd/llms.txt)

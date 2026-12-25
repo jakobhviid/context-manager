@@ -1,3 +1,5 @@
+<img src="site/icon.svg" alt="" width="96" align="right">
+
 # Context Manager
 
 Share agent skills and reviewer personas inside a team, and scaffold and upgrade
@@ -25,8 +27,10 @@ number.
 
 ## Status
 
-Working, not released yet. Every command in [WORKFLOWS.md](WORKFLOWS.md) is
-built and covered by end-to-end tests against local git repositories.
+Released for macOS and Linux, x86_64 and arm64; the project page is
+[jakob.hviid.phd/context-manager](https://jakob.hviid.phd/context-manager/).
+Every command in [WORKFLOWS.md](WORKFLOWS.md) is built and covered by
+end-to-end tests against local git repositories.
 [ARCHITECTURE.md](ARCHITECTURE.md) maps the model (skills, personas, context
 spaces, scopes, upgrades), [SPEC.md](SPEC.md) details the formats, and
 [ROADMAP.md](ROADMAP.md) lists what is not built.
@@ -34,6 +38,7 @@ spaces, scopes, upgrades), [SPEC.md](SPEC.md) details the formats, and
 ## Install
 
 ```sh
+brew trust --tap jakobhviid/tap   # once: Homebrew 6 and later load a third-party tap only when trusted
 brew install jakobhviid/tap/context-manager
 # or, without Homebrew:
 curl -fsSL https://raw.githubusercontent.com/jakobhviid/context-manager/main/install.sh | sh

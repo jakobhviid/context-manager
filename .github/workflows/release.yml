@@ -3,6 +3,10 @@ name: release
 on:
   push:
     branches: [main]
+    # The project page is not the software: a change to it alone cuts no release.
+    paths-ignore:
+      - "site/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -245,3 +249,13 @@ jobs:
           # formula on every platform it claims and lands it only if it passes,
           # opening an issue there if not. Force: the branch holds one candidate.
           git push --force origin "HEAD:refs/heads/auto/formula-context-manager"
+
+  # The project page (jakob.hviid.phd/context-manager) names the latest version, so it is built again once the release
+  # is published.
+  pages:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

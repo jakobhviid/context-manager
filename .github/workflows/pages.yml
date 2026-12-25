@@ -1,0 +1,49 @@
+name: pages
+
+# The project page at jakob.hviid.phd/context-manager: site/ built by site/build.py for the latest release, so the page
+# names the newest version. It runs when site/ changes on main, by hand, and from release.yml after every release. It
+# needs GitHub Pages on, with GitHub Actions as its source. The page's layout and style.css are shared with the other
+# tools' pages (jakobhviid.github.io/_software-template/).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # The page is uploaded by one job and served by the next, as Verso's is: in one job, deploy-pages sometimes asked
+  # for the artifact a moment after its upload and found none.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: The page for the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases/latest" > "$RUNNER_TEMP/latest.json"
+          python3 site/build.py "$RUNNER_TEMP/latest.json" _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

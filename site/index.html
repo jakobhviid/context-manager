@@ -1,0 +1,188 @@
+<!doctype html>
+<!-- Context Manager's project page (at jakob.hviid.phd/context-manager), built by site/build.py and published by
+     .github/workflows/pages.yml after every release, so {{version}}, {{published}} and {{release_url}} name the latest
+     one. The layout and style.css are shared by every command-line tool's page; the canonical copy is in
+     jakobhviid.github.io/_software-template/. Only the words and examples here are Context Manager's own. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Context Manager: share agent skills and personas through git</title>
+  <meta name="description" content="Context Manager (ctmgr) shares agent skills and reviewer personas inside a team, and scaffolds and upgrades the context spaces you work in, all through a plain git repository, for Claude Code, Codex, OpenCode, Cursor and the other agents that read SKILL.md.">
+  <link rel="canonical" href="https://jakob.hviid.phd/context-manager/">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <!-- For search engines, link previews and LLMs (llms.txt beside this page). -->
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="For LLMs">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Jakob Hviid">
+  <meta property="og:title" content="Context Manager: share agent skills and personas through git">
+  <meta property="og:description" content="Context Manager (ctmgr) shares agent skills and reviewer personas inside a team, and scaffolds and upgrades the context spaces you work in, all through a plain git repository, for Claude Code, Codex, OpenCode, Cursor and the other agents that read SKILL.md.">
+  <meta property="og:url" content="https://jakob.hviid.phd/context-manager/">
+  <meta property="og:image" content="https://jakob.hviid.phd/context-manager/icon-512.png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta name="twitter:card" content="summary">
+  <script type="application/ld+json">
+  {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Context Manager", "alternateName": "ctmgr", "description": "Context Manager (ctmgr) shares agent skills and reviewer personas inside a team, and scaffolds and upgrades the context spaces you work in, all through a plain git repository, for Claude Code, Codex, OpenCode, Cursor and the other agents that read SKILL.md.", "url": "https://jakob.hviid.phd/context-manager/", "image": "https://jakob.hviid.phd/context-manager/icon-512.png", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Linux", "softwareVersion": "{{version}}", "license": "https://opensource.org/licenses/MIT", "sameAs": "https://github.com/jakobhviid/context-manager", "author": {"@type": "Person", "name": "Jakob Hviid", "url": "https://jakob.hviid.phd/"}, "isPartOf": {"@type": "CollectionPage", "name": "Software by Jakob Hviid", "url": "https://jakob.hviid.phd/software/"}, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "DKK"}}
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <nav class="bar">
+      <span class="crumbs"><a href="https://jakob.hviid.phd/">Jakob Hviid</a><span class="sep">/</span><a href="https://jakob.hviid.phd/software/">Software</a><span class="sep">/</span><strong>Context Manager</strong></span>
+      <span class="links"><a href="#install">Install</a><a href="https://github.com/jakobhviid/context-manager">GitHub</a></span>
+    </nav>
+
+    <header class="hero">
+      <div class="hero-title"><img class="hero-icon" src="icon.svg" alt="" width="88" height="88"><h1>Context Manager</h1></div>
+      <p class="tagline">Share agent skills and reviewer personas inside a team, and scaffold and upgrade the context spaces
+        you work in, all through a plain git repository.</p>
+      <pre class="command"><code>brew trust --tap jakobhviid/tap</code><code>brew install jakobhviid/tap/context-manager</code></pre>
+      <p class="actions">
+        <a class="button" href="#install">Install</a>
+        <a class="button ghost" href="https://github.com/jakobhviid/context-manager#readme">Read the README</a>
+      </p>
+      <p class="platforms">macOS and Linux, x86_64 and arm64 · MIT licensed ·
+        <a href="{{release_url}}">version {{version}}</a>, released {{published}}</p>
+    </header>
+
+    <main>
+      <section id="what">
+        <h2>What it does</h2>
+        <p class="section-lead">You write a skill, it turns out to be good, and you run <code>ctmgr upload</code>. Your
+          colleagues run <code>ctmgr install</code> and get it in whatever agent they use. The binary is
+          <code>ctmgr</code>; the installers add <code>context-manager</code> as an alias.</p>
+        <div class="features">
+          <div class="feature">
+            <h3>Any agent</h3>
+            <p>Skills follow the <a href="https://agentskills.io">Agent Skills</a> format and install into Claude Code,
+              Codex, OpenCode, Cursor, Copilot, Gemini CLI and the other agents that read <code>SKILL.md</code>. Local
+              models included.</p>
+          </div>
+          <div class="feature">
+            <h3>Any git host, no server</h3>
+            <p>The registry is a git repository and nothing more. GitHub, Forgejo, GitLab or a bare repo over SSH all
+              work the same, with your own git credentials. There is nothing to host.</p>
+          </div>
+          <div class="feature">
+            <h3>Edits are improvements</h3>
+            <p>Editing an installed skill is not drift to be corrected. <code>ctmgr status</code> notices the edit, and
+              one <code>ctmgr upload</code> shares it with the team as the next version.</p>
+          </div>
+          <div class="feature">
+            <h3>Namespaces and versions</h3>
+            <p>Items live as <code>namespace/name</code>, every upload is the next number, and nobody overwrites an item
+              they do not own. <code>ctmgr install pr-review@5</code> pins a version.</p>
+          </div>
+          <div class="feature">
+            <h3>Personas to review from</h3>
+            <p>A persona is a point of view, like a security reviewer or a grid operator. It installs into a project
+              and becomes a subagent in each agent tool, so "have the security reviewer look at this" works.</p>
+          </div>
+          <div class="feature">
+            <h3>Context spaces</h3>
+            <p>A space template is the starting layout of a project repository, with the skills and personas it needs.
+              <code>ctmgr space new</code> creates one, and the space upgrades when its template improves.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="look">
+        <h2>A first look</h2>
+        <p class="section-lead">One skill's life: found, installed, improved while an agent uses it, and shared back as
+          version 2.</p>
+<pre><code><span class="dim">$</span> ctmgr suggest "write release notes"
+skills
+team:alice/release-notes skill 1
+    Write release notes from the pull requests merged since the last tag.
+    use when: Writing release notes or a changelog entry for a release.
+    not for: Commit messages; write those as you go.
+
+<span class="dim">$</span> ctmgr install release-notes
+<span class="ok">✓</span> installed skill team:alice/release-notes@1 at machine scope
+
+<span class="dim"># the agent improves the skill while it works</span>
+<span class="dim">$</span> ctmgr status
+  machine  skill    team:alice/release-notes   1   <span class="warn">edited</span>
+edited: `ctmgr upload &lt;name&gt;` shares it, `fork` publishes it separately, ...
+
+<span class="dim">$</span> ctmgr upload release-notes -m "group by component"
+<span class="ok">✓</span> published skill team:alice/release-notes@2 (was 1)</code></pre>
+      </section>
+
+      <section id="install">
+        <h2>Install</h2>
+        <div class="install-step">
+          <h3>Homebrew, on macOS and Linux</h3>
+          <p>Pours a prebuilt binary, so no compiler is needed. The tap is trusted once first, as Homebrew 6 and later ask.</p>
+          <pre class="command"><code>brew trust --tap jakobhviid/tap</code><code>brew install jakobhviid/tap/context-manager</code></pre>
+        </div>
+        <div class="install-step">
+          <h3>Or one line, without Homebrew</h3>
+          <p>No compiler and no root: installs to <code>~/.local/bin</code>. Suited to servers, containers and immutable
+            distros.</p>
+          <pre class="command"><code>curl -fsSL https://raw.githubusercontent.com/jakobhviid/context-manager/main/install.sh | sh</code></pre>
+        </div>
+        <div class="install-step">
+          <h3>Then connect to your team's registry</h3>
+          <p>Finds the registry among the repositories you already have and asks which one, or takes its address with
+            <code>--url</code>. Git does the authentication, with your own keys.</p>
+          <pre class="command"><code>ctmgr setup</code></pre>
+        </div>
+        <div class="install-step">
+          <h3>No registry yet? Start one</h3>
+          <p>Turns a git repository into a registry that works from the first minute, with sample skills, personas and
+            space templates to edit or delete.</p>
+          <pre class="command"><code>ctmgr init --push</code></pre>
+        </div>
+      </section>
+
+      <section id="docs">
+        <h2>Documentation</h2>
+        <ul class="docs">
+          <li><a href="https://github.com/jakobhviid/context-manager#readme">README</a>: what it is, install and a quick
+            look</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/blob/main/WORKFLOWS.md">WORKFLOWS.md</a>: every
+            task, from setting up a machine to running a registry</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>: the
+            model of registries, items, scopes, drift and spaces</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/blob/main/SPEC.md">SPEC.md</a>: the formats</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/blob/main/PRINCIPLES.md">PRINCIPLES.md</a>: the
+            rules every change keeps</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/blob/main/ROADMAP.md">ROADMAP.md</a>: what is not
+            built yet</li>
+          <li><a href="https://github.com/jakobhviid/context-manager/releases">Releases</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>Context Manager is open source under the MIT licence.</p>
+      <p><strong>AI disclosure.</strong> Parts of this project were written with the assistance of AI coding agents.
+        All changes are reviewed by the maintainer.</p>
+      <p>One of the <a href="https://jakob.hviid.phd/software/">software projects</a> by
+        <a href="https://jakob.hviid.phd/">Jakob Hviid</a>. All of them install from the
+        <a href="https://github.com/jakobhviid/homebrew-tap">jakobhviid/tap</a> Homebrew tap.</p>
+      <p>For LLMs: <a href="llms.txt">llms.txt</a>, or the complete guide from <code>ctmgr --llm</code>.</p>
+    </footer>
+  </div>
+
+  <script>
+    // A copy button on every command block; a block of several commands copies them all, one per line.
+    for (const block of document.querySelectorAll("pre.command")) {
+      const button = document.createElement("button");
+      button.className = "copy";
+      button.type = "button";
+      button.textContent = "Copy";
+      button.addEventListener("click", async () => {
+        const lines = [...block.querySelectorAll("code")].map((code) => code.textContent.trim());
+        await navigator.clipboard.writeText(lines.join("\n"));
+        button.textContent = "Copied";
+        setTimeout(() => (button.textContent = "Copy"), 1500);
+      });
+      block.appendChild(button);
+    }
+  </script>
+</body>
+</html>
