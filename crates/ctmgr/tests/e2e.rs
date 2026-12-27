@@ -146,6 +146,34 @@ fn check_ignores_tags_pushed_after_the_checkout() {
         .stderr(predicate::str::contains("registry is valid"));
 }
 
+// Run from the folder that holds the install folders, the item's name is also a
+// folder there. It is still the installed item, not the store version it
+// links to.
+#[test]
+fn upload_from_beside_the_install_folder() {
+    let s = Sandbox::new();
+    s.registry();
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager"])
+        .assert()
+        .success();
+    let skills = s.home.join(".agents/skills");
+    let skill = skills.join("context-manager/SKILL.md");
+    for (arg, n) in [("context-manager", 2), ("./context-manager", 3)] {
+        let mut text = fs::read_to_string(&skill).unwrap();
+        text.push_str("\nAn improvement.\n");
+        fs::write(&skill, text).unwrap();
+        s.ctmgr(&skills)
+            .args(["upload", arg, "-m", "improve"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(format!(
+                "team:team/context-manager@{n} (was {})",
+                n - 1
+            )));
+    }
+}
+
 #[test]
 fn install_edit_upload_and_update() {
     let s = Sandbox::new();

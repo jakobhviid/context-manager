@@ -293,7 +293,9 @@ An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
 
 ## 8. Uploads
 
-1. Resolve the source: a path, or an installed item by name.
+1. Resolve the source: a path, or an installed item by name. A path that
+   leads to an installed item's files, such as its install folder, is that
+   installed item.
 2. Validate: manifest present, `name` equals the folder (the item's name for an
    installed item), `description` present, category declared by the registry,
    size under 10 MiB.

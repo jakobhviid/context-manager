@@ -50,16 +50,48 @@ struct Source {
     installed: Option<(Scope, Installed)>,
 }
 
+/// The installed item whose files are the folder `dir` (canonical), if any.
+fn installed_at(scopes: &[Scope], dir: &Path, kind: Option<Kind>) -> Result<Option<Source>> {
+    for scope in scopes {
+        let st = install::load_state(scope)?;
+        for it in &st.items {
+            if kind.is_some_and(|k| k != it.kind) {
+                continue;
+            }
+            let files = install::files_of(scope, it);
+            if std::fs::canonicalize(&files).is_ok_and(|f| f == dir) {
+                return Ok(Some(Source {
+                    dir: files,
+                    kind: it.kind,
+                    name: names::split_full(&it.name)?.1,
+                    installed: Some((scope.clone(), it.clone())),
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn find_source(
     req: &Request,
     cwd: &Path,
     agent_setting: &str,
     ignore: &crate::config::Ignore,
 ) -> Result<Source> {
+    let mut scopes = Vec::new();
+    if let Some(root) = Project::find(cwd) {
+        scopes.push(Scope::Project(root));
+    }
+    scopes.push(Scope::Machine);
     let p = cwd.join(&req.source);
     let looks_like_path = req.source.contains('/') || req.source.starts_with('.');
     if p.is_dir() && (looks_like_path || Kind::of_dir(&p).is_some()) {
         let dir = std::fs::canonicalize(&p)?;
+        // An install folder (on the machine, a link into the version store)
+        // is that installed item, not a folder named after a store version.
+        if let Some(src) = installed_at(&scopes, &dir, req.kind)? {
+            return Ok(src);
+        }
         let kind = match req.kind {
             Some(k) => k,
             None => Kind::of_dir(&dir).with_context(|| {
@@ -86,11 +118,6 @@ fn find_source(
         .next()
         .unwrap_or(&req.source)
         .to_string();
-    let mut scopes = Vec::new();
-    if let Some(root) = Project::find(cwd) {
-        scopes.push(Scope::Project(root));
-    }
-    scopes.push(Scope::Machine);
     for scope in &scopes {
         let st = install::load_state(scope)?;
         let hits: Vec<_> = st
