@@ -113,6 +113,39 @@ fn init_produces_a_valid_registry() {
         );
 }
 
+// CI checks out one upload's commit while the next upload's tag is already
+// pushed. That newer tag is a later commit's to match, not this one's.
+#[test]
+fn check_ignores_tags_pushed_after_the_checkout() {
+    let s = Sandbox::new();
+    s.registry();
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager"])
+        .assert()
+        .success();
+    let skill = s.home.join(".agents/skills/context-manager/SKILL.md");
+    let mut text = fs::read_to_string(&skill).unwrap();
+    text.push_str("\nAn improvement.\n");
+    fs::write(&skill, text).unwrap();
+    s.ctmgr(&s.home)
+        .args(["upload", "context-manager", "-m", "improve"])
+        .assert()
+        .success();
+
+    let ci = s.root.join("ci");
+    let bare = s.root.join("team.git");
+    s.git(
+        &s.root,
+        &["clone", "-q", bare.to_str().unwrap(), ci.to_str().unwrap()],
+    );
+    s.git(&ci, &["checkout", "-q", "--detach", "HEAD~1"]);
+    s.ctmgr(&ci)
+        .arg("check")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("registry is valid"));
+}
+
 #[test]
 fn install_edit_upload_and_update() {
     let s = Sandbox::new();

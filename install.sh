@@ -35,7 +35,7 @@ mkdir -p "$BIN_DIR"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-if ! curl -fsSL "$url" | tar xz -C "$tmp"; then
+if ! curl -fsSL --retry 3 "$url" | tar xz -C "$tmp"; then
     echo "download/extract failed: $url" >&2
     exit 1
 fi

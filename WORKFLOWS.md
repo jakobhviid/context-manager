@@ -519,6 +519,11 @@ a `GUIDE.md` for authors, a CI example, and working samples: the
 and two space templates. Edit or delete them; they exist so the registry is
 useful from the first minute.
 
+`check` matches each manifest's version against the newest tag in the checked
+out commit's history, so a run is not failed by the next upload's tag landing
+while it runs. The CI example runs on branch pushes and pull requests, not on
+tag pushes, so each upload is checked once.
+
 A registry is only git, so its host can change. Push it to the new host, then
 on each machine:
 

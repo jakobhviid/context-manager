@@ -1,10 +1,12 @@
 //! `ctmgr check`: validate a registry checkout (ARCHITECTURE, SPEC sections 2 and 3).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::Result;
 use serde::Serialize;
 
+use crate::git;
 use crate::item::{self, Kind};
 use crate::names::{self, Reference};
 use crate::registry::Registry;
@@ -29,6 +31,31 @@ fn warn(item: &str, m: String) -> Finding {
         level: "warning",
         item: item.to_string(),
         message: m,
+    }
+}
+
+/// Tags reachable from the checked-out commit, or `None` when that cannot be
+/// asked (not a git checkout, no commit yet).
+fn reachable_tags(dir: &Path) -> Option<BTreeSet<String>> {
+    let out = git::run(dir, &["tag", "--merged", "HEAD"]).ok()?;
+    Some(out.lines().map(|t| t.trim().to_string()).collect())
+}
+
+/// The newest published version whose tag is in the checkout's history. A tag
+/// pushed after this commit (the next upload) belongs to a later commit and is
+/// not this commit's to match.
+fn latest_in_history(
+    reg: &Registry,
+    full: &str,
+    reachable: Option<&BTreeSet<String>>,
+) -> Option<names::Version> {
+    match reachable {
+        None => reg.latest(full),
+        Some(set) => reg
+            .versions(full)
+            .into_iter()
+            .filter(|v| set.contains(&reg.tag_of(full, v)))
+            .max(),
     }
 }
 
@@ -58,6 +85,7 @@ pub fn check(dir: &Path) -> Result<Vec<Finding>> {
         }
     }
     let items = reg.items()?;
+    let reachable = reachable_tags(dir);
     let mut metas = Vec::new();
     for it in &items {
         let full = it.full();
@@ -93,7 +121,7 @@ pub fn check(dir: &Path) -> Result<Vec<Finding>> {
                 "the same name exists as another kind in this namespace".into(),
             ));
         }
-        match reg.latest(&full) {
+        match latest_in_history(&reg, &full, reachable.as_ref()) {
             None => out.push(warn(
                 &label,
                 "has no published version (no tag); it cannot be installed".into(),
