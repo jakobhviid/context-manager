@@ -721,3 +721,178 @@ fn copy_with_requires_brings_what_the_item_needs() {
         .success()
         .stdout(predicate::str::contains("alice/security-reviewer"));
 }
+
+/// Install `context-manager` for the machine and edit it, adding a requirement
+/// to its frontmatter and a line to its text. Returns the installed folder.
+fn edit_installed_context_manager(s: &Sandbox) -> PathBuf {
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager"])
+        .assert()
+        .success();
+    let dir = s.home.join(".agents/skills/context-manager");
+    let text = fs::read_to_string(dir.join("SKILL.md")).unwrap().replace(
+        "  category: general\n",
+        "  category: general\n  requires: team/persona-review\n",
+    ) + "\nUse persona-review for panels.\n";
+    fs::write(dir.join("SKILL.md"), text).unwrap();
+    dir
+}
+
+// A bare name that is both an installed item and a folder here is refused:
+// publishing the folder would leave the edited install behind.
+#[test]
+fn upload_by_name_refuses_a_folder_of_the_same_name() {
+    let s = Sandbox::new();
+    s.registry();
+    let installed = edit_installed_context_manager(&s);
+    let here = s.root.join("drafts");
+    fs::create_dir_all(&here).unwrap();
+    let mut c = Command::new("cp");
+    c.args(["-rL"])
+        .arg(&installed)
+        .arg(here.join("context-manager"));
+    assert!(c.status().unwrap().success());
+    s.ctmgr(&here)
+        .args(["upload", "context-manager", "-m", "x"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("./context-manager"));
+    // By name from elsewhere, the install becomes the new version.
+    s.ctmgr(&s.home)
+        .args(["upload", "context-manager", "-m", "x"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home).arg("status").assert().success();
+}
+
+// The registry already has exactly the local edit (published from a copy):
+// merge is a no-op switch, and a frontmatter change does not break it.
+#[test]
+fn merge_onto_a_version_equal_to_the_edit() {
+    let s = Sandbox::new();
+    s.registry();
+    let installed = edit_installed_context_manager(&s);
+    let src = s.root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let mut c = Command::new("cp");
+    c.args(["-rL"])
+        .arg(&installed)
+        .arg(src.join("context-manager"));
+    assert!(c.status().unwrap().success());
+    s.ctmgr(&s.root)
+        .args([
+            "upload",
+            "./src/context-manager",
+            "--namespace",
+            "team",
+            "-m",
+            "from a copy",
+        ])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .arg("status")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("edited-outdated"));
+    s.ctmgr(&s.home)
+        .args(["merge", "context-manager"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home).arg("status").assert().success();
+    assert!(fs::read_to_string(installed.join("SKILL.md"))
+        .unwrap()
+        .contains("Use persona-review"));
+}
+
+// A merge whose frontmatter really conflicts reports the conflict instead of
+// failing on the conflict markers halfway.
+#[test]
+fn merge_with_a_frontmatter_conflict_keeps_the_store_clean() {
+    let s = Sandbox::new();
+    s.registry();
+    let installed = edit_installed_context_manager(&s);
+    // The registry gets a different requirement in the same place.
+    let src = s.root.join("src/context-manager");
+    fs::create_dir_all(&src).unwrap();
+    let theirs = fs::read_to_string(installed.join("SKILL.md"))
+        .unwrap()
+        .replace(
+            "requires: team/persona-review",
+            "requires: team/context-space",
+        )
+        .replace("Use persona-review for panels.", "Use context-space.");
+    fs::write(src.join("SKILL.md"), theirs).unwrap();
+    s.ctmgr(&s.root)
+        .args([
+            "upload",
+            "./src/context-manager",
+            "--namespace",
+            "team",
+            "-m",
+            "theirs",
+        ])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .args(["merge", "context-manager"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("conflicts in: SKILL.md"));
+    let merged = fs::read_to_string(installed.join("SKILL.md")).unwrap();
+    assert!(merged.contains("<<<<<<<"), "{merged}");
+    // Discarding the merge brings back the published 2, keeping the merge once.
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager", "--discard"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("kept the edited copy")
+                .and(predicate::str::contains("had local edits").not()),
+        );
+    assert!(!fs::read_to_string(installed.join("SKILL.md"))
+        .unwrap()
+        .contains("<<<<<<<"));
+}
+
+// The same folder under two agent paths (one links to the other) is adopted
+// once, and every path is cleared.
+#[test]
+fn adopt_a_folder_linked_from_another_agent_folder() {
+    let s = Sandbox::new();
+    s.registry();
+    let real = s.home.join(".claude/skills/linked-skill");
+    fs::create_dir_all(&real).unwrap();
+    fs::write(
+        real.join("SKILL.md"),
+        "---\nname: linked-skill\ndescription: A skill made by hand, reachable from two agent folders.\n---\n\nBody.\n",
+    )
+    .unwrap();
+    fs::create_dir_all(s.home.join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(&real, s.home.join(".agents/skills/linked-skill")).unwrap();
+    s.ctmgr(&s.home)
+        .args(["adopt", "linked-skill", "--namespace", "team"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home).arg("status").assert().success();
+}
+
+// One agent's skill folder is a link to another's: installing must not link
+// the item onto itself.
+#[test]
+fn install_when_two_agent_skill_folders_are_one() {
+    let s = Sandbox::new();
+    s.registry();
+    fs::create_dir_all(s.home.join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(s.home.join(".agents/skills"), s.home.join(".claude/skills"))
+        .unwrap();
+    s.ctmgr(&s.home)
+        .args(["install", "context-manager"])
+        .assert()
+        .success();
+    assert!(s
+        .home
+        .join(".agents/skills/context-manager/SKILL.md")
+        .is_file());
+    s.ctmgr(&s.home).arg("status").assert().success();
+}

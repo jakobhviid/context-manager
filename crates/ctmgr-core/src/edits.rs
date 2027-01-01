@@ -13,7 +13,7 @@ use crate::names::{self, Reference, Selector};
 use crate::registry::Registries;
 use crate::state::{self, Installed, Project};
 use crate::upload::{self, Request};
-use crate::{fsx, git, hash, paths};
+use crate::{fsx, hash, paths};
 
 fn installed_one(scope: &Scope, short: &str, kind: Option<Kind>) -> Result<Installed> {
     let st = install::load_state(scope)?;
@@ -169,12 +169,22 @@ pub fn adopt(
         message: Some("adopted".into()),
         ..Request::default()
     };
+    // Where each copy really is, taken before anything is removed: one agent
+    // folder may link to another, and a removed link no longer resolves.
+    let real = fs::canonicalize(&dir).ok();
+    let copies: Vec<(PathBuf, Option<PathBuf>)> = local_copies(scope, k, &name, &agent_setting)?
+        .into_iter()
+        .map(|d| {
+            let c = fs::canonicalize(&d).ok();
+            (d, c)
+        })
+        .collect();
     let report = upload::upload(regs, &req, cwd)?;
     // The published copy replaces the local one; keep a copy of the original.
     let kept = install::keep_copy(&dir, &name)?;
     crate::ui::info(&format!("kept the original in {}", paths::tilde(&kept)));
-    for d in local_copies(scope, k, &name, &agent_setting)? {
-        if fs::canonicalize(&d).ok() == fs::canonicalize(&dir).ok() || d == dir {
+    for (d, c) in copies {
+        if d == dir || (c.is_some() && c == real) {
             fsx::remove(&d)?;
         }
     }
@@ -234,11 +244,54 @@ pub fn merge(regs: &mut Registries, scope: &Scope, short: &str) -> Result<Merged
         std::process::id(),
         fsx::stamp()
     ));
-    let (b, t) = (tmp.join("base"), tmp.join("theirs"));
+    let (b, t, ours) = (tmp.join("base"), tmp.join("theirs"), tmp.join("ours"));
     reg.extract(&item, &base_v, &b)?;
     reg.extract(&item, &latest, &t)?;
-    let ours = install::files_of(scope, &it);
+    let installed_files = install::files_of(scope, &it);
+    fsx::copy_dir(&installed_files, &ours)?;
     let theirs_hash = hash::hash_dir(&t)?;
+    // Give base and ours the version line theirs has, written the way upload
+    // writes it, so the merge sees only real changes. A manifest that does not
+    // parse is merged as it is.
+    let v = latest.to_string();
+    let _ = crate::item::set_metadata(it.kind, &b, &[("version", &v)]);
+    let _ = crate::item::set_metadata(it.kind, &ours, &[("version", &v)]);
+
+    // The edit is already published as `latest` (uploaded from a copy, say):
+    // switch to it, as `upload` would have.
+    if hash::hash_dir(&ours)? == theirs_hash {
+        let mut st = install::load_state(scope)?;
+        let mut rec = it.clone();
+        rec.hash = hash::hash_dir(&installed_files)?;
+        st.upsert(rec);
+        save(scope, &st)?;
+        let setting = regs.cfg.agents.clone();
+        let reg = regs
+            .by_id(&it.registry)?
+            .context("its registry is not configured here")?;
+        install::place(
+            reg,
+            &item,
+            &latest,
+            scope,
+            &install::Options {
+                rename: (it.short() != name).then(|| it.short().to_string()),
+                reason: it.reason.clone(),
+                ..install::Options::default()
+            },
+            &sel,
+            it.pinned,
+            &setting,
+        )?;
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok(Merged {
+            name: it.name,
+            base: base_v.to_string(),
+            onto: latest.to_string(),
+            clean: Vec::new(),
+            conflicts: Vec::new(),
+        });
+    }
 
     let mut files: Vec<PathBuf> = Vec::new();
     for d in [&b, &t, &ours] {
@@ -316,9 +369,14 @@ pub fn merge(regs: &mut Registries, scope: &Scope, short: &str) -> Result<Merged
             .join(latest.to_string()),
         Scope::Project(_) => canonical.clone(),
     };
+    if !conflicts.iter().any(|c| c == it.kind.manifest()) {
+        crate::item::set_metadata(it.kind, &out_dir, &[("version", &v)])?;
+    }
+    // Swap the finished merge in, so a failure leaves nothing half-written.
+    let staged = fsx::temp_near(&target_dir)?;
+    fsx::copy_dir(&out_dir, &staged)?;
     fsx::remove(&target_dir)?;
-    fsx::copy_dir(&out_dir, &target_dir)?;
-    crate::item::set_metadata(it.kind, &target_dir, &[("version", &latest.to_string())])?;
+    fs::rename(&staged, &target_dir)?;
     if let Scope::Machine = scope {
         if fsx::is_link(&canonical) {
             fsx::place_link(&target_dir, &canonical, true)?;
@@ -331,7 +389,6 @@ pub fn merge(regs: &mut Registries, scope: &Scope, short: &str) -> Result<Merged
     st.upsert(rec);
     save(scope, &st)?;
     let _ = fs::remove_dir_all(&tmp);
-    let _ = git::is_repo(&ours);
     Ok(Merged {
         name: it.name,
         base: base_v.to_string(),

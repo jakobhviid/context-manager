@@ -316,13 +316,19 @@ subagents, where rendered persona files go and in which format:
 | `github-copilot` | `~/.copilot` | `.agents/skills` / `~/.agents/skills` | `.github/agents` / `~/.copilot/agents`, `.agent.md` |
 | `cursor`, `gemini-cli`, `amp`, `goose`, `cline`, and the other tools that read `.agents/skills` | their own folder | `.agents/skills` / `~/.agents/skills` | none |
 
-An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
+An agent whose skill folder is `.agents/skills` needs no link, nor does one
+whose skill folder is the same folder by another path (a link to it, or it a
+link to that one); paths are compared after resolving links. The rest get one.
+`adopt` resolves every copy before removing any, so a folder reachable from two
+agent folders is replaced once.
 
 ## 8. Uploads
 
 1. Resolve the source: a path, or an installed item by name. A path that
    leads to an installed item's files, such as its install folder, is that
-   installed item.
+   installed item. A bare name that is both an installed item and a folder in
+   the current directory is refused: `./<name>` names the folder,
+   `<namespace>/<name>` the installed item.
 2. Validate: manifest present, `name` equals the folder (the item's name for an
    installed item), `description` present, category declared by the registry,
    size under 10 MiB, and every `requires` entry of a skill or persona

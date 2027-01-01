@@ -321,7 +321,7 @@ Then pick one:
 |---|---|---|
 | everyone to get the improvement | `ctmgr upload pr-review -m "what changed"` | the next version in the registry it came from |
 | a different item, because it now serves another purpose | `ctmgr fork pr-review pr-review-strict` | published as a new item that records `derived_from`; you switch to it |
-| the registry's newer version, without losing your edit | `ctmgr merge pr-review` | three-way merge; conflicts are marked in the files |
+| the registry's newer version, without losing your edit | `ctmgr merge pr-review` | three-way merge; conflicts are marked in the files; when the newer version already is your edit (you published it from a copy), it simply switches to it |
 | to keep it to yourself | `ctmgr detach pr-review` | the files become yours; ctmgr stops tracking them |
 | to throw the edit away | `ctmgr install pr-review --discard` | the registry version comes back; a copy of yours is kept |
 
@@ -334,7 +334,11 @@ next `update`. When an item would start doing something else, it is a new item
 After `upload`, your installed copy is the new version and `status` shows it
 `current`. This holds with or without `--to`, as long as the target is the
 registry the item came from. `upload` writes the new `metadata.version` into
-the item's manifest, in the installed files too.
+the item's manifest, in the installed files too. Publishing a folder instead
+(`ctmgr upload ./pr-review`, a copy you keep elsewhere) leaves the installed
+copy as it was; if it holds the same edit, `ctmgr merge pr-review` switches it
+to the new version. A bare name that is also a folder where you stand is
+refused until you say which: `./pr-review` or `team/pr-review`.
 
 An installed item keeps its own namespace when you upload it. If you do not
 own that namespace (a colleague's `team/` item, say), `upload` refuses and

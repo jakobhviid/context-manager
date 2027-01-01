@@ -92,6 +92,27 @@ fn find_source(
         if let Some(src) = installed_at(&scopes, &dir, req.kind)? {
             return Ok(src);
         }
+        // A bare name that is also an installed item is ambiguous: publishing
+        // the folder would leave the edited install behind.
+        if !looks_like_path {
+            for scope in &scopes {
+                let st = install::load_state(scope)?;
+                if let Some(it) = st
+                    .find_any(&req.source)
+                    .into_iter()
+                    .find(|i| req.kind.is_none_or(|k| k == i.kind))
+                {
+                    bail!(
+                        "`{0}` is both an installed {1} ({2}, {3} scope) and a folder here; \
+                         `ctmgr upload ./{0}` publishes the folder, `ctmgr upload {2}` the installed copy",
+                        req.source,
+                        it.kind,
+                        it.name,
+                        scope.label()
+                    );
+                }
+            }
+        }
         let kind = match req.kind {
             Some(k) => k,
             None => Kind::of_dir(&dir).with_context(|| {

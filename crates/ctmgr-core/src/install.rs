@@ -331,6 +331,8 @@ pub fn place(
     crate::names::validate("name", &short)?;
     let mut st = load_state(scope)?;
     let previous = st.find(item.kind, &short).cloned();
+    // The folder whose edits were already kept, so they are kept once.
+    let mut kept_dir: Option<PathBuf> = None;
 
     if let Some(prev) = &previous {
         if prev.name != item.full() || prev.registry != reg.id() {
@@ -373,6 +375,7 @@ pub fn place(
             }
             let kept = keep_copy(&files_of(scope, prev), &short)?;
             crate::ui::info(&format!("kept the edited copy in {}", paths::tilde(&kept)));
+            kept_dir = fs::canonicalize(files_of(scope, prev)).ok();
         }
         remove_links(scope, prev)?;
     }
@@ -414,11 +417,13 @@ pub fn place(
             // A stored folder that no longer matches the published version was
             // edited through a link; keep it as a copy and store the real one.
             if store.is_dir() && hash::hash_dir(&store)? != hash::hash_dir(&tmp)? {
-                let kept = keep_copy(&store, &short)?;
-                crate::ui::info(&format!(
-                    "the stored {short} {v} had local edits; kept them in {}",
-                    paths::tilde(&kept)
-                ));
+                if kept_dir.is_none() || kept_dir != fs::canonicalize(&store).ok() {
+                    let kept = keep_copy(&store, &short)?;
+                    crate::ui::info(&format!(
+                        "the stored {short} {v} had local edits; kept them in {}",
+                        paths::tilde(&kept)
+                    ));
+                }
                 fsx::remove(&store)?;
             }
             if store.is_dir() {
@@ -458,7 +463,13 @@ pub fn place(
                     Scope::Project(root) => root.join(a.project_skills),
                 };
                 let at = dir.join(&short);
-                if at == canonical || links.contains(&rel(scope, &at)) {
+                // A tool folder that is a link to the canonical folder (or the
+                // other way round) already shows the item.
+                let same_folder = match (fs::canonicalize(&dir), canonical.parent()) {
+                    (Ok(d), Some(p)) => fs::canonicalize(p).is_ok_and(|p| p == d),
+                    _ => false,
+                };
+                if at == canonical || same_folder || links.contains(&rel(scope, &at)) {
                     continue;
                 }
                 match scope {
