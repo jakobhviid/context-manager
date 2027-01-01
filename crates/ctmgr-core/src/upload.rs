@@ -287,6 +287,20 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
             );
         }
         let full = names::full(&namespace, &name);
+        if src.kind != Kind::Space && !meta.requires.is_empty() {
+            let missing = crate::deps::unpublished(reg, &full, &meta.requires)?;
+            if !missing.is_empty() {
+                bail!(
+                    "`{full}` requires {}, which {} not published in registry `{}`; publish {} there first \
+                     (`ctmgr copy <item> {} --with-requires` copies an item with what it requires)",
+                    missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
+                    if missing.len() == 1 { "is" } else { "are" },
+                    reg.name,
+                    if missing.len() == 1 { "it" } else { "them" },
+                    reg.name
+                );
+            }
+        }
         let latest = reg.latest(&full);
         let item = ItemRef {
             kind: src.kind,
@@ -378,6 +392,9 @@ pub fn upload(regs: &mut Registries, req: &Request, cwd: &Path) -> Result<Report
         // of missing `name@3`.
         let needs_counters = !tag.rsplit_once('@').is_some_and(|(_, v)| v.contains('.'));
         let raised = needs_counters && raise_min_ctmgr(&reg.dir, COUNTERS_SINCE)?;
+        // Older apps would install the item without what it requires.
+        let needs_requires = src.kind != Kind::Space && !meta.requires.is_empty();
+        let raised = (needs_requires && raise_min_ctmgr(&reg.dir, REQUIRES_SINCE)?) || raised;
         let msg = req.message.clone().unwrap_or_else(|| {
             if latest.is_none() {
                 "first version".into()
@@ -558,14 +575,44 @@ pub fn default_namespace(repo: &Path) -> Option<String> {
     names::validate("namespace", &ns).ok().map(|_| ns)
 }
 
-/// Copy or move an item to another registry, keeping its version number.
+/// Copy or move an item to another registry, keeping its version number. What
+/// it requires must exist in the target under the same name; with
+/// `with_requires`, what does not is copied first (never moved), and the
+/// item's `requires` name the copies. The item's own report comes last.
 pub fn transfer(
     regs: &mut Registries,
     reference: &names::Reference,
     to: &str,
     namespace: Option<String>,
     moving: bool,
-) -> Result<Report> {
+    with_requires: bool,
+) -> Result<Vec<Report>> {
+    let mut reports = Vec::new();
+    let mut busy = Vec::new();
+    transfer_one(
+        regs,
+        reference,
+        to,
+        namespace,
+        moving,
+        with_requires,
+        &mut busy,
+        &mut reports,
+    )?;
+    Ok(reports)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_one(
+    regs: &mut Registries,
+    reference: &names::Reference,
+    to: &str,
+    namespace: Option<String>,
+    moving: bool,
+    with_requires: bool,
+    busy: &mut Vec<String>,
+    reports: &mut Vec<Report>,
+) -> Result<()> {
     let (si, item) = regs.resolve(reference)?;
     let src = regs.get(si)?;
     let latest = src
@@ -587,13 +634,89 @@ pub fn transfer(
             fsx::stamp()
         ))
         .join(&item.name);
-    src.extract(&item, &v, &tmp)?;
     let provenance = format!("{}:{}@{v}", src.id(), item.full());
     let src_name = src.name.clone();
+    let requires = src.meta_at(&item, &v)?.requires;
+
+    // Requirements: the same name in the target, or copied there first.
+    let key = format!("{src_name}:{}", item.full());
+    if busy.contains(&key) {
+        bail!(
+            "`{}` is part of a cycle of requirements; copy those items one at a time",
+            item.full()
+        );
+    }
+    busy.push(key);
+    let (ti, target_ns) = {
+        let ti = regs.target(Some(to), None)?;
+        let t = regs.get(ti)?;
+        let ns = namespace
+            .clone()
+            .or_else(|| t.namespace.clone())
+            .or_else(|| default_namespace(&t.dir));
+        (ti, ns)
+    };
+    let mut rewritten = Vec::new();
+    let mut changed = false;
+    let mut missing = Vec::new();
+    for raw in &requires {
+        let Ok(r) = crate::deps::parse(raw) else {
+            rewritten.push(raw.clone());
+            continue;
+        };
+        let target = regs.get(ti)?;
+        let there = target.find(&r.namespace, &r.name)?.is_some()
+            && r.selector.pick(&target.versions(&r.full())).is_some();
+        if there {
+            rewritten.push(raw.clone());
+            continue;
+        }
+        if !with_requires {
+            missing.push(raw.clone());
+            continue;
+        }
+        let ns = target_ns
+            .clone()
+            .with_context(|| format!("no namespace known for registry `{to}`; pass --namespace"))?;
+        let sel = r
+            .selector
+            .0
+            .as_ref()
+            .map(|v| format!("@{v}"))
+            .unwrap_or_default();
+        let dep = names::Reference::parse(&format!("{src_name}:{}{sel}", r.full()))?;
+        transfer_one(regs, &dep, to, Some(ns.clone()), false, true, busy, reports)?;
+        let copied = names::full(&ns, &r.name);
+        if copied != r.full() {
+            changed = true;
+        }
+        rewritten.push(format!("{copied}{sel}"));
+    }
+    busy.pop();
+    if !missing.is_empty() {
+        bail!(
+            "`{}` requires {}, which {} not in registry `{to}`; pass --with-requires to copy {} along, or copy {} first",
+            item.full(),
+            missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
+            if missing.len() == 1 { "is" } else { "are" },
+            if missing.len() == 1 { "it" } else { "them" },
+            if missing.len() == 1 { "it" } else { "them" },
+        );
+    }
+
+    let src = regs.get(si)?;
+    src.extract(&item, &v, &tmp)?;
+    if changed {
+        item::set_requires(item.kind, &tmp, &rewritten)?;
+    }
     let req = Request {
         source: tmp.display().to_string(),
         to: Some(to.to_string()),
-        namespace,
+        namespace: if with_requires {
+            target_ns.clone().or(namespace)
+        } else {
+            namespace
+        },
         kind: Some(item.kind),
         version: Some(v.to_string()),
         message: Some(format!(
@@ -615,7 +738,8 @@ pub fn transfer(
         mark_moved(src, &item, &format!("{target_id}:{}", report.name))?;
     }
     let _ = std::fs::remove_dir_all(tmp.parent().unwrap_or(&tmp));
-    Ok(report)
+    reports.push(report);
+    Ok(())
 }
 
 fn mark_moved(reg: &mut Registry, item: &ItemRef, dest: &str) -> Result<()> {
@@ -644,6 +768,9 @@ fn mark_moved(reg: &mut Registry, item: &ItemRef, dest: &str) -> Result<()> {
 
 /// The first ctmgr that reads counter versions (`name@3`).
 const COUNTERS_SINCE: &str = "2.0.0";
+
+/// The first ctmgr that installs what skills and personas require.
+const REQUIRES_SINCE: &str = "2.1.0";
 
 /// Raise `min_ctmgr` in the registry's `registry.toml` to `min` if it is lower.
 /// Returns whether the file changed.

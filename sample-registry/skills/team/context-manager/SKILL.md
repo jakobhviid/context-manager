@@ -32,6 +32,9 @@ Ask before installing. Say which registry and scope you will use.
   clone, `ctmgr install` with no arguments restores what the lock lists.
 - `name` follows the latest version; `name@3` pins version 3 (`ctmgr pin
   <name>` pins the installed one). Every upload is the next number.
+- An item can require other skills or personas (`ctmgr show` lists them).
+  Installing it installs them in the same scope; they leave with it.
+  `uninstall` refuses one that something still requires.
 
 ## Several registries
 

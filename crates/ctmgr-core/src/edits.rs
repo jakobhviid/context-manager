@@ -85,9 +85,11 @@ pub fn fork(
     let mut st = install::load_state(scope)?;
     let mut clean = it.clone();
     clean.hash = hash::hash_dir(&src_dir)?;
-    st.upsert(clean);
+    st.upsert(clean.clone());
     save(scope, &st)?;
-    install::uninstall(scope, it.short(), Some(it.kind), true)?;
+    // The fork takes the original's place; what required the original gets it
+    // back on the next `update`.
+    install::remove(scope, &clean, true)?;
     let reference = Reference::parse(&format!("{}:{}", report.registry, report.name))?;
     install::install(
         regs,
@@ -115,6 +117,7 @@ pub fn detach(scope: &Scope, short: &str) -> Result<Installed> {
         fsx::copy_dir(&target, &canonical)?;
     }
     let mut st = install::load_state(scope)?;
+    crate::deps::release(scope, &mut st, &it);
     st.remove(it.kind, it.short());
     save(scope, &st)?;
     if let Scope::Project(root) = scope {

@@ -29,8 +29,6 @@ delete its entry.
   item shadows it; `status` does not yet warn when their versions differ.
 - **`install --link`.** Linking a project item to a working copy on this machine,
   for trying a skill under development in a real project.
-- **`requires` on skills and personas.** Only space templates have `requires`.
-  A skill that needs another skill or a persona is not resolved yet.
 - **Forks follow their origin.** `merge` takes newer versions of the item
   itself; taking changes from the item a fork was derived from is not built.
 - **Single-file personas.** `upload ./agents/dso.md --kind persona` (a persona

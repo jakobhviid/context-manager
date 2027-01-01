@@ -60,6 +60,12 @@ pub struct Outcome {
     pub rendered: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Items installed or moved because this one requires them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<Outcome>,
+    /// Items removed because nothing requires them any more.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 /// Load the state file for a scope.
@@ -272,7 +278,41 @@ pub fn install(
         Selector::default()
     };
     let pinned = selector.is_exact();
-    place(reg, &item, &v, scope, &o, &selector, pinned, &setting)
+    let st = load_state(scope)?;
+    if let Some(prev) = st
+        .items
+        .iter()
+        .find(|i| i.registry == reg.id() && i.name == item.full())
+    {
+        if prev.version != v.to_string() {
+            if let Some((by, at)) = crate::deps::pinned_by(scope, reg.id(), &item.full())? {
+                if at != v {
+                    bail!(
+                        "`{by}` requires `{}@{at}`; update or uninstall `{by}` first",
+                        item.full()
+                    );
+                }
+            }
+        }
+    }
+    let requires = reg.meta_at(&item, &v)?.requires;
+    let steps = crate::deps::plan(reg, scope, &item.full(), &requires)?;
+    let mut out = place(reg, &item, &v, scope, &o, &selector, pinned, &setting)?;
+    out.requirements = crate::deps::apply(reg, scope, &steps, o.copy, &setting)?;
+    out.removed = settle_names(scope)?;
+    Ok(out)
+}
+
+/// Settle requirements and name what was removed; edited items kept are said.
+pub fn settle_names(scope: &Scope) -> Result<Vec<String>> {
+    let done = crate::deps::settle(scope)?;
+    for k in &done.kept {
+        crate::ui::info(&format!(
+            "{} is no longer required but has local edits; it stays as your own",
+            k.name
+        ));
+    }
+    Ok(done.removed.into_iter().map(|i| i.name).collect())
 }
 
 /// Put version `v` of `item` in place and record it.
@@ -303,6 +343,23 @@ pub fn place(
             let mut kept = prev.clone();
             kept.selector = selector.to_string();
             kept.pinned = pinned;
+            // Asking for an item that was there only as a requirement makes it
+            // the scope's own choice.
+            if prev.reason.as_deref() == Some(crate::deps::REQUIRED)
+                && opts.reason.as_deref() != Some(crate::deps::REQUIRED)
+            {
+                kept.reason = reason_for(scope, opts);
+                if let Scope::Project(root) = scope {
+                    if kept.reason.as_deref() == Some("requested") {
+                        let mut p = Project::open(root)?;
+                        p.file.install.insert(
+                            format!("{}:{}", reg.id(), item.full()),
+                            selector.to_string(),
+                        );
+                        p.save()?;
+                    }
+                }
+            }
             st.upsert(kept.clone());
             save_state(scope, &st, Some(reg))?;
             return Ok(outcome(reg, item, scope, &kept, None, "current", None));
@@ -445,10 +502,11 @@ pub fn place(
         links,
         rendered,
         category: meta.category().to_string(),
-        reason: match scope {
-            Scope::Machine => None,
-            Scope::Project(_) => Some(opts.reason.clone().unwrap_or_else(|| "requested".into())),
-        },
+        reason: reason_for(scope, opts),
+        required_by: previous
+            .as_ref()
+            .map(|p| p.required_by.clone())
+            .unwrap_or_default(),
     };
     st.upsert(rec.clone());
     save_state(scope, &st, Some(reg))?;
@@ -478,6 +536,15 @@ pub fn place(
     ))
 }
 
+/// The reason to record: in a project, why it is there (`requested` unless
+/// said); on the machine, only `required`, for what something else needs.
+fn reason_for(scope: &Scope, opts: &Options) -> Option<String> {
+    match scope {
+        Scope::Machine => opts.reason.clone().filter(|r| r == crate::deps::REQUIRED),
+        Scope::Project(_) => Some(opts.reason.clone().unwrap_or_else(|| "requested".into())),
+    }
+}
+
 fn outcome(
     reg: &Registry,
     item: &ItemRef,
@@ -499,7 +566,14 @@ fn outcome(
         links: rec.links.clone(),
         rendered: rec.rendered.clone(),
         note,
+        requirements: Vec::new(),
+        removed: Vec::new(),
     }
+}
+
+/// Save the state of a scope.
+pub fn save(scope: &Scope, st: &StateFile) -> Result<()> {
+    save_state(scope, st, None)
 }
 
 fn save_state(scope: &Scope, st: &StateFile, reg: Option<&Registry>) -> Result<()> {
@@ -531,7 +605,7 @@ pub fn uninstall(
     kind: Option<Kind>,
     discard: bool,
 ) -> Result<Installed> {
-    let mut st = load_state(scope)?;
+    let st = load_state(scope)?;
     let matches: Vec<Installed> = st
         .find_any(short)
         .into_iter()
@@ -543,19 +617,39 @@ pub fn uninstall(
         1 => matches[0].clone(),
         _ => bail!("`{short}` is both a skill and a persona here; pass --kind"),
     };
-    if is_edited(scope, &it) {
+    let by = crate::deps::dependents(scope, &it)?;
+    if !by.is_empty() {
+        bail!(
+            "`{}` is required by {}; uninstall {} first (what only they required goes with them)",
+            it.name,
+            by.iter()
+                .map(|b| format!("`{b}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if by.len() == 1 { "it" } else { "them" }
+        );
+    }
+    remove(scope, &it, discard)?;
+    Ok(it)
+}
+
+/// Remove an installed item without asking whether anything requires it.
+pub fn remove(scope: &Scope, it: &Installed, discard: bool) -> Result<()> {
+    let short = it.short();
+    let mut st = load_state(scope)?;
+    if is_edited(scope, it) {
         if !discard {
             bail!(
                 "`{short}` has local edits; publish them (`ctmgr upload {short}`) or pass --discard \
                  to remove it anyway (a copy is kept)"
             );
         }
-        let kept = keep_copy(&files_of(scope, &it), it.short())?;
+        let kept = keep_copy(&files_of(scope, it), short)?;
         crate::ui::info(&format!("kept the edited copy in {}", paths::tilde(&kept)));
     }
-    remove_links(scope, &it)?;
+    remove_links(scope, it)?;
     fsx::remove(&abs(scope, &it.path))?;
-    st.remove(it.kind, it.short());
+    st.remove(it.kind, short);
     save_state(scope, &st, None)?;
     if let Scope::Project(root) = scope {
         let mut p = Project::open(root)?;
@@ -564,7 +658,7 @@ pub fn uninstall(
             .retain(|k, _| !k.ends_with(&format!(":{}", it.name)));
         p.save()?;
     }
-    Ok(it)
+    Ok(())
 }
 
 /// Set or clear the frozen flag.
@@ -576,6 +670,14 @@ pub fn pin(scope: &Scope, short: &str, on: bool) -> Result<Installed> {
         .cloned()
         .cloned()
         .with_context(|| format!("`{short}` is not installed at {} scope", scope.label()))?;
+    if !on {
+        if let Some((by, at)) = crate::deps::pinned_by(scope, &it.registry, &it.name)? {
+            bail!(
+                "`{by}` requires `{}@{at}`, so it stays pinned; update or uninstall `{by}` first",
+                it.name
+            );
+        }
+    }
     let mut it = it;
     it.pinned = on;
     if !on {
@@ -609,10 +711,23 @@ pub fn update(
     let setting = regs.cfg.agents.clone();
     let copy = regs.cfg.link == "copy";
     let mut out = Vec::new();
-    for it in &st.items {
-        if !only.is_empty() && !only.iter().any(|o| o == it.short() || *o == it.name) {
+    for listed in &st.items {
+        if !only.is_empty()
+            && !only
+                .iter()
+                .any(|o| o == listed.short() || *o == listed.name)
+        {
             continue;
         }
+        // An earlier item's requirements may have moved or pinned this one.
+        let fresh = load_state(scope)?;
+        let Some(it) = fresh
+            .items
+            .iter()
+            .find(|i| i.kind == listed.kind && i.short() == listed.short())
+        else {
+            continue;
+        };
         let mk = |status, to: Option<String>, note: Option<String>| UpdateItem {
             name: it.name.clone(),
             kind: it.kind,
@@ -660,7 +775,19 @@ pub fn update(
                 format!("@{}", it.selector)
             };
             let reference = Reference::parse(&format!("{dest_reg}:{dest_name}{sel}"))?;
-            uninstall(scope, it.short(), Some(it.kind), false)?;
+            let by = crate::deps::dependents(scope, it)?;
+            if !by.is_empty() {
+                out.push(mk(
+                    "moved",
+                    None,
+                    Some(format!(
+                        "moved to {dest_reg}:{dest_name}; {} still require it here, so it stays until they move too",
+                        by.join(", ")
+                    )),
+                ));
+                continue;
+            }
+            remove(scope, it, false)?;
             let opts = Options {
                 copy,
                 reason: it.reason.clone(),
@@ -745,12 +872,75 @@ pub fn update(
             reason: it.reason.clone(),
             ..Options::default()
         };
+        let requires = reg.meta_at(&item, &target)?.requires;
+        let steps = match crate::deps::plan(reg, scope, &it.name, &requires) {
+            Ok(s) => s,
+            Err(e) => {
+                out.push(mk(
+                    "blocked",
+                    Some(target.to_string()),
+                    Some(format!("{e:#}")),
+                ));
+                continue;
+            }
+        };
         place(reg, &item, &target, scope, &opts, &sel, it.pinned, &setting)?;
         out.push(mk(
             if missing { "restored" } else { "updated" },
             Some(target.to_string()),
             None,
         ));
+        for o in crate::deps::apply(reg, scope, &steps, copy, &setting)? {
+            out.push(UpdateItem {
+                name: o.name,
+                kind: o.kind,
+                from: o.previous.unwrap_or_default(),
+                to: Some(o.version),
+                status: "installed",
+                note: o.note,
+            });
+        }
+    }
+    if dry {
+        return Ok(out);
+    }
+    // What the items declare now (new versions, local edits) but lacks.
+    let (placed, problems) = crate::deps::fill(regs, scope)?;
+    for o in placed {
+        out.push(UpdateItem {
+            name: o.name,
+            kind: o.kind,
+            from: o.previous.unwrap_or_default(),
+            to: Some(o.version),
+            status: "installed",
+            note: o.note,
+        });
+    }
+    for p in problems {
+        crate::ui::warn(&p);
+    }
+    let done = crate::deps::settle(scope)?;
+    for r in done.removed {
+        out.push(UpdateItem {
+            name: r.name,
+            kind: r.kind,
+            from: r.version,
+            to: None,
+            status: "removed",
+            note: Some("nothing requires it any more".into()),
+        });
+    }
+    for k in done.kept {
+        out.push(UpdateItem {
+            name: k.name,
+            kind: k.kind,
+            from: k.version,
+            to: None,
+            status: "kept",
+            note: Some(
+                "nothing requires it any more, but it has local edits; it stays as your own".into(),
+            ),
+        });
     }
     Ok(out)
 }

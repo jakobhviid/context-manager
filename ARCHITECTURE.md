@@ -130,6 +130,11 @@ way too, for taking a company item into your own registry to specialise it.
 - The version number is kept, so `4` means the same content in both places.
   Provenance records the source by registry id, name and version; a private
   registry's URL is never written into a shared one.
+- What the item requires must already be in the target under the same name,
+  or the copy is refused with the list. `--with-requires` copies the missing
+  ones first, into the same namespace as the item, and rewrites the item's
+  `requires` to name the copies. Requirements are copied, never moved, even
+  by `move`: other items in the source registry may still need them.
 
 ### Projects and private items
 
@@ -401,16 +406,54 @@ run `ctmgr suggest`, then install what fits with the user's approval. A space's
 ## Dependencies
 
 Any item may declare `requires`: other items, following their latest version,
-or pinned with `@<version>` as in `install`.
+or pinned with `@<version>` as in `install`. A space template lists them in
+`SPACE.toml`; a skill or persona in its frontmatter:
 
-```toml
-requires = ["acme/pipeline-phase", "acme/persona-review@2", "energy/dso", "energy/tso"]
+```yaml
+metadata:
+  requires: acme/pipeline-phase, acme/persona-review@2, energy/dso, energy/tso
 ```
 
-- Requirements install into the same scope as the item that needs them.
-- One version per name per scope. A conflict is refused, naming both items that
-  asked. There is no solver; the registry is small and owned by one team.
-- `uninstall` refuses to remove an item that something installed still requires.
+A skill is prose an agent reads, so nothing links against a requirement and
+nothing fails when one is missing: the agent just never finds the skill it was
+told to use. ctmgr's part is presence. It installs what an item requires beside
+it and keeps it there while something needs it; the item's text still says
+when to use it.
+
+- **One string, not a list.** The Agent Skills spec makes `metadata` a map of
+  strings, and other tools read these files too. ctmgr reads a YAML list as
+  well, but writes a string.
+- **Same registry.** A shared item that needs a private one is broken for
+  everyone else, so an entry names a namespace and a name, never a registry.
+  `upload` refuses an entry the target registry has not published.
+- **Same scope.** Requirements install into the scope of the item that needs
+  them. A machine copy does not count for a project item: project files are
+  committed, and a colleague's clone has to work.
+- **One version per name per scope, no solver.** An unpinned entry is met by
+  whatever is installed. Two different pins, or a pin against the user's own,
+  are refused before anything changes, naming both items. The registry is small
+  and owned by one team; a clash is a conversation, not a search problem.
+  Versions are a counter and a change of purpose is a new item, so pins are
+  rare.
+- **Who asked is recorded.** An item installed for another has
+  `reason = "required"` and `required_by`. Asking for it by name makes it the
+  scope's own, so it stays when its dependents go.
+- **Removal follows.** `uninstall` refuses to remove an item that something
+  installed still requires. Removing an item, or an `update` that drops a
+  requirement, removes what nothing needs any more. That is an explicit
+  command, so it keeps "installed means stable". An edited requirement is never
+  removed this way; it becomes the scope's own.
+- **Local edits count.** `update` reads what the installed files declare, so a
+  requirement added by a local edit is installed too.
+- **Older apps.** The first skill or persona with `requires` raises the
+  registry's `min_ctmgr`, so an older app asks for an upgrade instead of
+  installing items without what they need.
+
+Left out on purpose: optional ("works better with") requirements, which
+`use_when` and `not_for` already cover; requirements on the environment (a CLI
+tool), which the Agent Skills `compatibility` field covers; and rendering a
+persona's requirements into one agent's subagent format, which would break
+agent-neutrality.
 
 ## Personas
 

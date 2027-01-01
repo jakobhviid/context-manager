@@ -27,6 +27,9 @@ pub struct ItemStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub pinned: bool,
+    /// The installed items that require this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub required_by: Vec<String>,
     /// Personas: rendered subagent files older than the persona's files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stale_subagents: Vec<String>,
@@ -130,6 +133,7 @@ pub fn status(regs: &mut Registries, cwd: &Path, machine: bool, project: bool) -
                 state,
                 category: it.category.clone(),
                 reason: it.reason.clone(),
+                required_by: it.required_by.clone(),
                 pinned: it.pinned,
                 stale_subagents: install::stale_subagents(scope, it, &reg_name, &setting),
             });

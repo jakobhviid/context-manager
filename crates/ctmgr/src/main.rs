@@ -330,6 +330,9 @@ enum Cmd {
         to: String,
         #[arg(long)]
         namespace: Option<String>,
+        /// Also copy what the item requires that the target lacks.
+        #[arg(long)]
+        with_requires: bool,
     },
     /// Move an item to another registry and mark the original as moved.
     Move {
@@ -337,6 +340,9 @@ enum Cmd {
         to: String,
         #[arg(long)]
         namespace: Option<String>,
+        /// Also copy (not move) what the item requires that the target lacks.
+        #[arg(long)]
+        with_requires: bool,
     },
     /// Start a new skill, persona or space template in a folder.
     New {
@@ -735,12 +741,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             item,
             to,
             namespace,
-        } => cmd_transfer(&ctx, &item, &to, namespace, false),
+            with_requires,
+        } => cmd_transfer(&ctx, &item, &to, namespace, false, with_requires),
         Cmd::Move {
             item,
             to,
             namespace,
-        } => cmd_transfer(&ctx, &item, &to, namespace, true),
+            with_requires,
+        } => cmd_transfer(&ctx, &item, &to, namespace, true, with_requires),
         Cmd::New { kind, name, dir } => cmd_new(&ctx, &kind, &name, dir),
         Cmd::Guide { registry } => cmd_guide(&ctx, registry),
         Cmd::Fix => cmd_fix(&ctx),
@@ -1327,6 +1335,8 @@ struct MetaFields {
     not_for: Option<String>,
     language: Option<String>,
     derived_from: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    requires: Vec<String>,
 }
 
 impl From<item::Meta> for MetaFields {
@@ -1339,6 +1349,7 @@ impl From<item::Meta> for MetaFields {
             not_for: m.not_for,
             language: m.language,
             derived_from: m.derived_from,
+            requires: m.requires,
         }
     }
 }
@@ -1433,12 +1444,12 @@ fn cmd_show(ctx: &Ctx, s: &str) -> Result<ExitCode> {
             println!("{k}: {v}");
         }
     }
+    if !d.meta.requires.is_empty() {
+        println!("requires: {}", d.meta.requires.join(", "));
+    }
     if let Some(sp) = &d.space {
         if let Some(e) = &sp.extends {
             println!("extends: {e}");
-        }
-        if !sp.requires.is_empty() {
-            println!("requires: {}", sp.requires.join(", "));
         }
         let _ = sp;
         for v in &d.variables {
@@ -1677,6 +1688,26 @@ fn print_outcomes(ctx: &Ctx, out: &[install::Outcome]) -> Result<()> {
         if let Some(n) = &o.note {
             ui::info(&format!("  {n}"));
         }
+        for r in &o.requirements {
+            let prev = r
+                .previous
+                .as_deref()
+                .filter(|p| *p != r.version)
+                .map(|p| format!(" (was {p})"))
+                .unwrap_or_default();
+            let by = r
+                .note
+                .as_deref()
+                .map(|n| format!(", {n}"))
+                .unwrap_or_default();
+            ui::ok(&format!(
+                "  {} {} {}:{}@{}{prev}{by}",
+                r.action, r.kind, r.registry, r.name, r.version
+            ));
+        }
+        for r in &o.removed {
+            ui::ok(&format!("  removed {r}, which nothing requires any more"));
+        }
     }
     Ok(())
 }
@@ -1794,6 +1825,22 @@ fn cmd_uninstall(
             ));
         }
         removed.push(r);
+        let done = ctmgr_core::deps::settle(&scope)?;
+        for k in &done.kept {
+            ui::info(&format!(
+                "{} is no longer required but has local edits; it stays as your own",
+                k.name
+            ));
+        }
+        for o in done.removed {
+            if !ctx.json {
+                ui::ok(&format!(
+                    "removed {} {}, which nothing requires any more",
+                    o.kind, o.name
+                ));
+            }
+            removed.push(o);
+        }
     }
     if ctx.json {
         ctx.print(&removed)?;
@@ -1841,7 +1888,7 @@ fn cmd_update(ctx: &Ctx, items: &[String], s: ScopeArgs, dry: bool) -> Result<Ex
                     println!("  {} {} {} is current", r.scope, i.kind, i.name);
                 }
             }
-            "updated" | "restored" | "switched" => {
+            "updated" | "restored" | "switched" | "installed" | "removed" => {
                 quiet = false;
                 ui::ok(&format!(
                     "{} {} {} {}{to}{note}",
@@ -1965,11 +2012,11 @@ fn cmd_status(ctx: &Ctx, s: ScopeArgs) -> Result<ExitCode> {
             "pinned" => ui::dim("pinned"),
             other => ui::yellow(other),
         };
-        let reason = i
-            .reason
-            .as_deref()
-            .map(|r| ui::dim(&format!(" [{r}]")))
-            .unwrap_or_default();
+        let reason = match (i.reason.as_deref(), i.required_by.is_empty()) {
+            (_, false) => ui::dim(&format!(" [required by {}]", i.required_by.join(", "))),
+            (Some(r), true) => ui::dim(&format!(" [{r}]")),
+            (None, true) => String::new(),
+        };
         println!(
             "  {:8} {:8} {:36} {:8} {state}{latest}{reason}",
             i.scope,
@@ -2223,10 +2270,29 @@ fn cmd_transfer(
     to: &str,
     namespace: Option<String>,
     moving: bool,
+    with_requires: bool,
 ) -> Result<ExitCode> {
     let mut regs = ctx.regs()?;
     let r = Reference::parse(item)?;
-    let rep = upload::transfer(&mut regs, &r, to, namespace, moving)?;
+    let mut reps = upload::transfer(&mut regs, &r, to, namespace, moving, with_requires)?;
+    let rep = reps.pop().context("nothing was copied")?;
+    if ctx.json {
+        #[derive(Serialize)]
+        struct Transferred {
+            #[serde(flatten)]
+            item: upload::Report,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            requirements: Vec<upload::Report>,
+        }
+        ctx.print(&Transferred {
+            item: rep,
+            requirements: reps,
+        })?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    for d in &reps {
+        print_report(ctx, d)?;
+    }
     print_report(ctx, &rep)?;
     if moving && !ctx.json {
         ui::info("the original is marked as moved; others are offered the switch on their next `ctmgr update`");

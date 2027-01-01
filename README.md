@@ -22,6 +22,9 @@ number.
   refreshes it as needed. There is nothing to host.
 - **Namespaces and versions.** Skills live as `namespace/name`, every upload is a
   version, and nobody overwrites a skill they do not own.
+- **Requirements come along.** A skill that needs another skill or a persona
+  says so in `metadata.requires`; installing it installs them, and they leave
+  with it.
 - **Your own registry, not a public catalogue.** You only see what your team
   published.
 

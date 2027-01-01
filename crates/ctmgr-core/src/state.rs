@@ -33,6 +33,9 @@ pub struct Installed {
     pub category: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The installed items whose `requires` name this one, by full name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_by: Vec<String>,
 }
 
 fn general() -> String {

@@ -5,6 +5,7 @@ pub mod agents;
 pub mod agentsmd;
 pub mod check;
 pub mod config;
+pub mod deps;
 pub mod edits;
 pub mod fsx;
 pub mod git;

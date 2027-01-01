@@ -11,6 +11,9 @@ How we write items in this registry. Edit this file to fit the team.
   another one. `ctmgr compare` shows them side by side.
 - Keep `SKILL.md` short. Put long reference material in other files of the
   skill and point to them.
+- When a skill only works with another skill or a persona, list it in
+  `metadata.requires` (`team/security-reviewer, team/plain-reader`) and say in
+  the text when to use it. Publish what it requires first.
 
 ## Personas
 

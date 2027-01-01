@@ -283,6 +283,15 @@ impl Registry {
         extract_tree(&self.dir, &tag, &item.tree_path(), dest)
     }
 
+    /// The manifest of `item` as published at version `v`.
+    pub fn meta_at(&self, item: &ItemRef, v: &Version) -> Result<crate::item::Meta> {
+        let tag = self.tag_of(&item.full(), v);
+        let spec = format!("{tag}:{}/{}", item.tree_path(), item.kind.manifest());
+        let text = git::run(&self.dir, &["show", &spec])?;
+        crate::item::parse_meta(item.kind, &text)
+            .with_context(|| format!("reading {}@{v}", item.full()))
+    }
+
     /// The git diff of an item between two versions.
     pub fn diff(&self, item: &ItemRef, from: &Version, to: &Version) -> Result<String> {
         let a = self.tag_of(&item.full(), from);

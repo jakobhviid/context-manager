@@ -138,6 +138,48 @@ pub fn check(dir: &Path) -> Result<Vec<Finding>> {
                 }
             }
         }
+        if it.kind != Kind::Space {
+            let body = item::read_body(it.kind, &it.dir).unwrap_or_default();
+            for r in &meta.requires {
+                let req = match crate::deps::parse(r) {
+                    Ok(req) => req,
+                    Err(e) => {
+                        out.push(err(&label, format!("requires {e:#}")));
+                        continue;
+                    }
+                };
+                if req.full() == full {
+                    out.push(err(&label, "requires itself".into()));
+                    continue;
+                }
+                match items
+                    .iter()
+                    .find(|o| o.namespace == req.namespace && o.name == req.name)
+                {
+                    None => out.push(err(
+                        &label,
+                        format!("requires `{r}`, which is not in this registry (requirements stay within one registry)"),
+                    )),
+                    Some(o) if o.kind == Kind::Space => out.push(err(
+                        &label,
+                        format!("requires `{r}`, a space template; only skills and personas can be required"),
+                    )),
+                    Some(_) => {
+                        if let Some(v) = &req.selector.0 {
+                            if !reg.versions(&req.full()).contains(v) {
+                                out.push(err(&label, format!("requires `{r}`, but version {v} is not published")));
+                            }
+                        }
+                        if !body.contains(&req.name) {
+                            out.push(warn(
+                                &label,
+                                format!("requires `{r}` but its text never names `{}`; say when to use it", req.name),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         if it.kind == Kind::Space {
             if let Ok(sm) = item::read_space(&it.dir) {
                 for r in sm.requires.iter().chain(sm.extends.iter()) {

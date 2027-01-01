@@ -104,6 +104,7 @@ metadata:
   not_for: Transmission-level questions; use energy/tso.
   language: en
   derived_from: r-5d1f0c7a9b3e:energy/dso@2
+  requires: energy/grid-glossary, energy/tso@2
 ---
 ```
 
@@ -117,9 +118,33 @@ metadata:
 | `metadata.not_for` | no | one line: when not to, and what to use instead |
 | `metadata.language` | no | `en` (default) or another language code; personas |
 | `metadata.derived_from` | written by `fork` and `copy` | `<registry-id>:<ns>/<name>@<version>` |
+| `metadata.requires` | no | items installed beside this one; see below |
 
 Other frontmatter fields (`license`, `allowed-tools`, and so on) are kept as
 they are.
+
+### `requires`
+
+`metadata.requires` is one string of entries separated by commas or spaces,
+because the Agent Skills spec keeps metadata values strings. A YAML list of
+strings is read too.
+
+| Rule | |
+|---|---|
+| entry | `<namespace>/<name>` follows the latest version; `<namespace>/<name>@3` pins 3 |
+| registry | the item's own; a `registry:` prefix is refused |
+| kinds | a skill or a persona; names are unique across kinds, so the entry does not say which |
+| scope | a requirement installs into the scope of the item that needs it, requirements of requirements too |
+| one version | one version per name per scope; an unpinned entry is met by any installed version; two different pins, or a pin against the user's own pin, are refused, naming both items |
+| local edits | an edited requirement counts as present; a pin that would replace it is refused |
+| record | `reason = "required"` and `required_by` in the state file; asking for the item by name makes it `requested` (on the machine, no reason) |
+| `uninstall` | refused while an installed item requires it; removing an item removes what only it required, unless that has local edits (then it stays, as the scope's own) |
+| `update` | installs what new versions, or local edits, add; removes what nothing requires any more; a version whose requirements clash is reported as `blocked` and not installed |
+| `unpin` | refused while a requirement pins the item |
+| `detach` | what only the detached item required becomes the scope's own |
+
+A requirement is not a link: the item's text still says when to use what it
+requires. `check` warns when the text never names a requirement.
 
 ### `SPACE.toml`
 
@@ -211,6 +236,8 @@ path = "~/.agents/skills/pr-review"
 links = ["~/.claude/skills/pr-review"]
 rendered = []                   # subagent files rendered from a persona
 category = "general"
+reason = "required"             # only for an item installed because another requires it
+required_by = ["acme/panel"]    # the installed items whose `requires` name this one
 ```
 
 ## 5. Projects
@@ -247,7 +274,7 @@ The same `[[item]]` shape as `installed.toml`, with paths relative to the projec
 root and one more field:
 
 ```toml
-reason = "space"     # "space" (the template requires it) or "requested"
+reason = "space"     # "space" (the template requires it), "required" (an item requires it) or "requested"
 ```
 
 It also records the hashes of a space's managed files as rendered, so
@@ -298,7 +325,8 @@ An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
    installed item.
 2. Validate: manifest present, `name` equals the folder (the item's name for an
    installed item), `description` present, category declared by the registry,
-   size under 10 MiB.
+   size under 10 MiB, and every `requires` entry of a skill or persona
+   published in the target registry (checked in step 5, after the fetch).
 3. Resolve the target registry: `--to`; else the item's origin for an installed
    item; else the registry whose checkout holds the folder
    (`<checkout>/<kind>/<ns>/<name>`); else the project's `[upload] registry`;
@@ -320,7 +348,9 @@ An agent whose skill folder is `.agents/skills` needs no link. The rest get one.
 | space template without `migrations/<version>.md` | publish, and say the brief will have only the diff |
 
    The first counter tag in a registry raises its `min_ctmgr` to `2.0.0`,
-   because ctmgr 1.x cannot read `name@3` and would miss those versions.
+   because ctmgr 1.x cannot read `name@3` and would miss those versions. The
+   first skill or persona with `requires` raises it to `2.1.0`, because older
+   apps would install the item without what it requires.
 
 6. Copy the item into the clone, write its version into the manifest, commit
    `<ns>/<name>@<version>: <message>` with the user's own git identity and

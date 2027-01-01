@@ -81,6 +81,9 @@ pub struct Meta {
     pub not_for: Option<String>,
     pub language: Option<String>,
     pub derived_from: Option<String>,
+    /// Items this one needs installed beside it (`metadata.requires`, or
+    /// `requires` in `SPACE.toml`), as written: `ns/name` or `ns/name@3`.
+    pub requires: Vec<String>,
 }
 
 impl Meta {
@@ -145,26 +148,51 @@ fn str_field(map: &Mapping, key: &str) -> Option<String> {
     }
 }
 
+/// `metadata.requires`: one string of references separated by commas or
+/// whitespace (the Agent Skills spec keeps metadata values strings), or a YAML
+/// list of them.
+fn requires_field(map: &Mapping) -> Vec<String> {
+    let split = |s: &str| -> Vec<String> {
+        s.split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    match map.get(Value::String("requires".into())) {
+        Some(Value::String(s)) => split(s),
+        Some(Value::Sequence(items)) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .flat_map(split)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Read the manifest of the item in `dir`.
 pub fn read_meta(kind: Kind, dir: &Path) -> Result<Meta> {
     let path = dir.join(kind.manifest());
     let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    parse_meta(kind, &text).with_context(|| path.display().to_string())
+}
+
+/// Parse the text of a manifest.
+pub fn parse_meta(kind: Kind, text: &str) -> Result<Meta> {
     match kind {
         Kind::Space => {
-            let m: SpaceManifest =
-                toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+            let m: SpaceManifest = toml::from_str(text).context("parsing SPACE.toml")?;
             Ok(Meta {
                 name: m.name,
                 description: m.description,
                 version: m.version,
                 category: m.category,
+                requires: m.requires,
                 ..Meta::default()
             })
         }
         Kind::Skill | Kind::Persona => {
-            let (fm, _) = split_frontmatter(&text).with_context(|| path.display().to_string())?;
-            let map: Mapping = serde_yaml::from_str(fm)
-                .with_context(|| format!("parsing frontmatter of {}", path.display()))?;
+            let (fm, _) = split_frontmatter(text)?;
+            let map: Mapping = serde_yaml::from_str(fm).context("parsing the frontmatter")?;
             let md = match map.get(Value::String("metadata".into())) {
                 Some(Value::Mapping(m)) => m.clone(),
                 _ => Mapping::new(),
@@ -178,6 +206,7 @@ pub fn read_meta(kind: Kind, dir: &Path) -> Result<Meta> {
                 not_for: str_field(&md, "not_for"),
                 language: str_field(&md, "language"),
                 derived_from: str_field(&md, "derived_from"),
+                requires: requires_field(&md),
             })
         }
     }
@@ -232,6 +261,27 @@ pub fn set_metadata(kind: Kind, dir: &Path, fields: &[(&str, &str)]) -> Result<(
     };
     fs::write(&path, out)?;
     Ok(())
+}
+
+/// Rewrite what an item requires (for `copy --with-requires`): `requires` in
+/// `SPACE.toml`, else `metadata.requires` as one comma-separated string.
+pub fn set_requires(kind: Kind, dir: &Path, requires: &[String]) -> Result<()> {
+    match kind {
+        Kind::Space => {
+            let path = dir.join(kind.manifest());
+            let mut doc: toml_edit::DocumentMut = fs::read_to_string(&path)?
+                .parse()
+                .context("parsing SPACE.toml")?;
+            let mut arr = toml_edit::Array::new();
+            for r in requires {
+                arr.push(r.as_str());
+            }
+            doc["requires"] = toml_edit::value(arr);
+            fs::write(&path, doc.to_string())?;
+            Ok(())
+        }
+        _ => set_metadata(kind, dir, &[("requires", &requires.join(", "))]),
+    }
 }
 
 /// Rewrite the `name` field of a skill or persona (for `--as` and `fork`).
@@ -315,6 +365,22 @@ mod tests {
             read_body(Kind::Persona, &dir).unwrap(),
             "\n# DSO\n\nBody.\n"
         );
+    }
+
+    #[test]
+    fn requires_reads_a_string_or_a_list() {
+        let m = parse_meta(
+            Kind::Skill,
+            "---\nname: a\ndescription: b\nmetadata:\n  requires: \"acme/x, acme/y@2  acme/z\"\n---\n",
+        )
+        .unwrap();
+        assert_eq!(m.requires, ["acme/x", "acme/y@2", "acme/z"]);
+        let m = parse_meta(
+            Kind::Skill,
+            "---\nname: a\ndescription: b\nmetadata:\n  requires:\n    - acme/x\n    - acme/y@2\n---\n",
+        )
+        .unwrap();
+        assert_eq!(m.requires, ["acme/x", "acme/y@2"]);
     }
 
     #[test]

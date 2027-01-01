@@ -509,3 +509,215 @@ fn adopting_a_hand_made_skill_publishes_and_tracks_it() {
         .stdout(predicate::str::contains("team:alice/hand-made"));
     assert!(fs::symlink_metadata(&d).unwrap().file_type().is_symlink());
 }
+
+/// Write a skill folder `name` under `dir` that requires `requires`.
+fn skill_requiring(dir: &Path, name: &str, requires: &str, extra: &str) -> PathBuf {
+    let d = dir.join(name);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(
+        d.join("SKILL.md"),
+        format!(
+            "---\nname: {name}\ndescription: Runs a review panel with the security-reviewer persona.\n\
+             metadata:\n  requires: \"{requires}\"\n---\n\n# {name}\n\nAsk security-reviewer for a review.{extra}\n"
+        ),
+    )
+    .unwrap();
+    d
+}
+
+#[test]
+fn requirements_install_beside_their_item_and_leave_with_it() {
+    let s = Sandbox::new();
+    s.registry();
+
+    // What is required must be published first, in the same registry.
+    skill_requiring(&s.root, "broken", "team/nowhere", "");
+    s.ctmgr(&s.root)
+        .args(["upload", "./broken", "--namespace", "team"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not published in registry `team`"));
+    skill_requiring(&s.root, "panel", "team/security-reviewer", "");
+    s.ctmgr(&s.root)
+        .args(["upload", "./panel", "--namespace", "team"])
+        .assert()
+        .success();
+    let toml = fs::read_to_string(
+        s.home
+            .join(".local/share/ctmgr/registries/team/registry.toml"),
+    )
+    .unwrap();
+    assert!(toml.contains("min_ctmgr = \"2.1.0\""), "{toml}");
+    s.ctmgr(&s.root)
+        .args(["show", "team/panel"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("requires: team/security-reviewer"));
+
+    // Installing the skill brings the persona into the same scope.
+    let proj = s.root.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    s.git(&proj, &["init", "-q"]);
+    s.ctmgr(&proj)
+        .args(["install", "panel", "--project"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("required by team/panel"));
+    assert!(proj
+        .join(".agents/personas/security-reviewer/PERSONA.md")
+        .is_file());
+    let lock = fs::read_to_string(proj.join("ctmgr.lock")).unwrap();
+    assert!(lock.contains("reason = \"required\""), "{lock}");
+    assert!(lock.contains("required_by = [\"team/panel\"]"), "{lock}");
+    s.ctmgr(&proj)
+        .arg("status")
+        .assert()
+        .stdout(predicate::str::contains("[required by team/panel]"));
+
+    // It cannot be removed from under the skill, and goes with it.
+    s.ctmgr(&proj)
+        .args(["uninstall", "security-reviewer"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("required by `team/panel`"));
+    s.ctmgr(&proj)
+        .args(["uninstall", "panel"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "removed persona team/security-reviewer, which nothing requires any more",
+        ));
+    assert!(!proj.join(".agents/personas/security-reviewer").exists());
+
+    // Asked for by name, it stays when the skill goes.
+    s.ctmgr(&proj)
+        .args(["install", "security-reviewer"])
+        .assert()
+        .success();
+    s.ctmgr(&proj)
+        .args(["install", "panel", "--project"])
+        .assert()
+        .success();
+    s.ctmgr(&proj)
+        .args(["uninstall", "panel"])
+        .assert()
+        .success();
+    assert!(proj
+        .join(".agents/personas/security-reviewer/PERSONA.md")
+        .is_file());
+}
+
+#[test]
+fn update_installs_new_requirements_and_pins_are_kept() {
+    let s = Sandbox::new();
+    s.registry();
+    // Version 1 requires nothing; version 2 requires the persona.
+    let d = skill_requiring(&s.root, "panel", "", "");
+    s.ctmgr(&s.root)
+        .args(["upload", "./panel", "--namespace", "team"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .args(["install", "panel"])
+        .assert()
+        .success();
+    fs::remove_dir_all(&d).unwrap();
+    skill_requiring(&s.root, "panel", "team/security-reviewer@1", "\nVersion 2.");
+    s.ctmgr(&s.root)
+        .args(["upload", "./panel", "--namespace", "team"])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .arg("update")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "installed machine team/security-reviewer",
+        ));
+    assert!(s
+        .home
+        .join(".agents/personas/security-reviewer/PERSONA.md")
+        .exists());
+
+    // A newer persona does not move past the skill's pin.
+    s.ctmgr(&s.home)
+        .args(["install", "security-reviewer", "--global"])
+        .assert()
+        .success();
+    let persona = s.home.join(".agents/personas/security-reviewer/PERSONA.md");
+    let work = s.root.join("persona-src/security-reviewer");
+    fs::create_dir_all(&work).unwrap();
+    let text = fs::read_to_string(&persona).unwrap() + "\nMore.\n";
+    fs::write(work.join("PERSONA.md"), text).unwrap();
+    s.ctmgr(&s.root)
+        .args([
+            "upload",
+            "./persona-src/security-reviewer",
+            "--namespace",
+            "team",
+        ])
+        .assert()
+        .success();
+    s.ctmgr(&s.home)
+        .args(["install", "security-reviewer", "--global"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "`team/panel` requires `team/security-reviewer@1`",
+        ));
+    s.ctmgr(&s.home)
+        .args(["unpin", "security-reviewer"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("stays pinned"));
+    s.ctmgr(&s.home).arg("update").assert().success();
+    let state = fs::read_to_string(s.home.join(".local/state/ctmgr/installed.toml")).unwrap();
+    assert!(
+        state.contains("name = \"team/security-reviewer\"\nversion = \"1\""),
+        "{state}"
+    );
+}
+
+#[test]
+fn copy_with_requires_brings_what_the_item_needs() {
+    let s = Sandbox::new();
+    s.registry();
+    skill_requiring(&s.root, "panel", "team/security-reviewer", "");
+    s.ctmgr(&s.root)
+        .args(["upload", "./panel", "--namespace", "team"])
+        .assert()
+        .success();
+    let bare = s.root.join("mine.git");
+    s.git(&s.root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    let mw = s.root.join("minework");
+    s.git(
+        &s.root,
+        &["clone", "-q", bare.to_str().unwrap(), mw.to_str().unwrap()],
+    );
+    s.ctmgr(&mw)
+        .args(["init", "--name", "mine", "--no-samples", "--push"])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["registry", "add", "mine", bare.to_str().unwrap()])
+        .assert()
+        .success();
+    s.ctmgr(&s.root)
+        .args(["copy", "team:team/panel", "mine"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--with-requires"));
+    s.ctmgr(&s.root)
+        .args(["copy", "team:team/panel", "mine", "--with-requires"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("mine:alice/security-reviewer@1")
+                .and(predicate::str::contains("mine:alice/panel@1")),
+        );
+    s.ctmgr(&s.root)
+        .args(["show", "mine:alice/panel", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("alice/security-reviewer"));
+}

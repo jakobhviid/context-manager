@@ -198,6 +198,13 @@ have them (`.claude/agents/`, `.codex/agents/`, `.opencode/agents/`,
 section 3" work. The `persona-review` skill runs a review through several
 personas and keeps their disagreements visible.
 
+An item can require others (`ctmgr show` lists them). Installing it installs
+them too, into the same scope, and `status` marks each `[required by ...]`.
+They stay while something needs them: `uninstall` refuses to remove one that is
+still required, and removing the item that needed it removes them as well,
+unless you asked for them by name or edited them. `update` installs what a new
+version adds and removes what it drops.
+
 A colleague who clones the project already has the files. If something is
 missing (a deleted folder, a sparse checkout), one command restores exactly
 what the lock lists:
@@ -268,6 +275,19 @@ registry's settings (`namespace create`, `namespace add-owner`) take
 `--registry`.
 Write good `description`, `use_when` and `not_for` lines: they are what
 `suggest` and every agent choose by.
+
+When a skill only works with another skill or a persona, say so in its
+frontmatter, and in its text say when to use it:
+
+```yaml
+metadata:
+  requires: team/security-reviewer, team/plain-reader@2
+```
+
+Entries name a namespace and a name in the same registry; `@2` pins a version,
+which is rarely needed. Everyone who installs the skill then gets them too.
+Publish what it requires first: `upload` refuses a requirement the registry
+has not published, and `ctmgr check` warns when the text never names one.
 
 ## 5. Improve an installed item (the core loop)
 
@@ -385,7 +405,19 @@ company's copy instead if you want to follow that line.
 
 Both keep the version number, so `4` means the same content in both places,
 and the copy records its origin in `derived_from` by registry id (a private
-registry's URL is never written into a shared one). After a `move`, everyone
+registry's URL is never written into a shared one).
+
+An item that requires others needs them in the target registry too. If they
+are not there, `copy` and `move` refuse and list them; add `--with-requires`
+to copy them first, into the same namespace, with the item's `requires`
+rewritten to name the copies:
+
+```sh
+ctmgr copy mine:alice/panel company --with-requires
+```
+
+Requirements are only ever copied, even by `move`, because other items in your
+registry may still use them. After a `move`, everyone
 who installed the original, you included, is switched to the new location on
 their next `ctmgr update`.
 
